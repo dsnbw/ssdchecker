@@ -1,0 +1,348 @@
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SSDCheck · Sức khỏe ổ đĩa" Width="1220" Height="820" MinWidth="980" MinHeight="620" WindowStartupLocation="CenterScreen"
+        Background="#F3F5F8" FontFamily="Segoe UI" FontSize="13" Foreground="#17212B" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <SolidColorBrush x:Key="Accent" Color="#2563EB"/>
+  <SolidColorBrush x:Key="Muted" Color="#5E6B7A"/>
+  <SolidColorBrush x:Key="Line" Color="#E3E8EF"/>
+
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#FFFFFF"/><Setter Property="Foreground" Value="#17212B"/><Setter Property="BorderBrush" Value="#D5DCE5"/>
+   <Setter Property="Padding" Value="14,7"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Name="Surface" CornerRadius="7" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#F1F4F8"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="#E6EBF1"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#2563EB"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.5"/></Trigger>
+    </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="#2563EB"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#2563EB"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Name="Surface" CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#1D4ED8"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="#1E40AF"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.5"/></Trigger>
+    </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Card" TargetType="Border">
+   <Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="10"/><Setter Property="BorderBrush" Value="#E3E8EF"/>
+   <Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="18,16"/>
+  </Style>
+  <Style x:Key="Caption" TargetType="TextBlock"><Setter Property="Foreground" Value="#5E6B7A"/><Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+  <Style x:Key="Section" TargetType="TextBlock"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,10"/></Style>
+  <Style x:Key="BigFit" TargetType="TextBlock"><Setter Property="FontSize" Value="22"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="TextWrapping" Value="NoWrap"/></Style>
+  <Style x:Key="Big" TargetType="TextBlock"><Setter Property="FontSize" Value="22"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,4,0,0"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+  <Style x:Key="Small" TargetType="TextBlock"><Setter Property="Foreground" Value="#7A8694"/><Setter Property="FontSize" Value="11.5"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,3,0,0"/></Style>
+  <Style x:Key="Meter" TargetType="ProgressBar">
+   <Setter Property="Height" Value="8"/><Setter Property="Minimum" Value="0"/><Setter Property="Maximum" Value="100"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ProgressBar">
+    <Grid><Border Name="PART_Track" CornerRadius="4" Background="#E8EDF3"/><Border Name="PART_Indicator" CornerRadius="4" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left"/></Grid>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Badge" TargetType="Border"><Setter Property="CornerRadius" Value="11"/><Setter Property="Padding" Value="10,3"/><Setter Property="VerticalAlignment" Value="Top"/></Style>
+
+  <!-- segmented unit selector -->
+  <Style x:Key="Segment" TargetType="ListBoxItem">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+    <Border Name="Pill" CornerRadius="6" Padding="12,5" Background="Transparent"><ContentPresenter/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Background" Value="#E9EEF5"/></Trigger>
+     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Pill" Property="Background" Value="White"/><Setter Property="Foreground" Value="#2563EB"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+    </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <!-- sidebar entries -->
+  <Style x:Key="Nav" TargetType="ListBoxItem">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="Margin" Value="0,0,0,4"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+    <Border Name="Row" CornerRadius="8" Padding="12,10" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#F1F4F8"/></Trigger>
+     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#EAF1FE"/><Setter TargetName="Row" Property="BorderBrush" Value="#C9DAFB"/></Trigger>
+    </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="CardButton" TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Width" Value="372"/><Setter Property="Margin" Value="0,0,16,16"/><Setter Property="VerticalAlignment" Value="Stretch"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Name="Frame" Background="White" CornerRadius="10" BorderBrush="#E3E8EF" BorderThickness="1" Padding="18,16"><ContentPresenter/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#93B4F5"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#2563EB"/></Trigger>
+    </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ComboBox"><Setter Property="Padding" Value="8,4"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+  <Style TargetType="DataGridColumnHeader">
+   <Setter Property="Background" Value="#F6F8FB"/><Setter Property="Foreground" Value="#5E6B7A"/><Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Padding" Value="10,7"/><Setter Property="BorderBrush" Value="#E3E8EF"/><Setter Property="BorderThickness" Value="0,0,0,1"/>
+  </Style>
+  <Style TargetType="DataGridCell">
+   <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="10,5"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell"><Border Padding="{TemplateBinding Padding}" Background="Transparent"><ContentPresenter VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
+   <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="#17212B"/></Trigger></Style.Triggers>
+  </Style>
+  <Style TargetType="DataGridRow">
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F6F8FB"/></Trigger>
+    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#EAF1FE"/></Trigger>
+   </Style.Triggers>
+  </Style>
+
+  <!-- key/value row -->
+  <DataTemplate x:Key="FactRow">
+   <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="190"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <TextBlock Text="{Binding Label}" Foreground="#5E6B7A" TextWrapping="Wrap" Margin="0,0,12,0"/>
+    <StackPanel Grid.Column="1">
+     <TextBlock Text="{Binding Value}" Foreground="{Binding Tone}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+     <TextBlock Text="{Binding Note}" Visibility="{Binding NoteVisibility}" Style="{StaticResource Small}"/>
+    </StackPanel>
+   </Grid>
+  </DataTemplate>
+ </Window.Resources>
+
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="292"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+  <!-- header -->
+  <Border Grid.ColumnSpan="2" Background="White" BorderBrush="#E3E8EF" BorderThickness="0,0,0,1" Padding="20,12">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Border Name="AdminChip" CornerRadius="11" Padding="10,3" Margin="0,0,14,0" VerticalAlignment="Center"><TextBlock Name="AdminText" FontSize="12" FontWeight="SemiBold"/></Border>
+     <TextBlock Text="Đơn vị" Foreground="#5E6B7A" VerticalAlignment="Center" Margin="0,0,8,0"/>
+     <Border Background="#EEF2F7" CornerRadius="8" Padding="3" Margin="0,0,12,0">
+      <ListBox Name="Units" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource Segment}" AutomationProperties.Name="Đơn vị dung lượng"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
+     </Border>
+     <Button Name="Export" Content="Xuất báo cáo" Margin="0,0,8,0" ToolTip="Lưu báo cáo đầy đủ của tất cả ổ ra tệp văn bản"/>
+     <Button Name="Refresh" Style="{StaticResource Primary}" Content="Làm mới" ToolTip="Đọc lại SMART của tất cả ổ (F5)"/>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal">
+     <Image Name="Mark" Width="36" Height="36" Margin="0,0,12,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+     <StackPanel VerticalAlignment="Center">
+      <TextBlock Text="SSDCheck" FontSize="19" FontWeight="SemiBold"/>
+      <TextBlock Text="Sức khỏe và tuổi thọ ổ đĩa · chỉ đọc, không ghi lên ổ" Style="{StaticResource Caption}"/>
+     </StackPanel>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+
+  <!-- sidebar -->
+  <Border Grid.Row="1" Background="White" BorderBrush="#E3E8EF" BorderThickness="0,0,1,0">
+   <DockPanel Margin="14,16,14,10">
+    <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Small}" Margin="6,10,6,0" Text="Tự phát hiện ổ cắm/rút. Dấu — nghĩa là thiết bị không cung cấp, không phải số 0."/>
+    <ListBox Name="Nav" DockPanel.Dock="Top" BorderThickness="0" Background="Transparent" ItemContainerStyle="{StaticResource Nav}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Chế độ xem">
+     <ListBoxItem Name="OverviewItem">
+      <DockPanel>
+       <Border DockPanel.Dock="Right" Background="#EEF2F7" CornerRadius="9" Padding="8,1" VerticalAlignment="Center"><TextBlock Name="DriveCount" Text="0" FontSize="12" FontWeight="SemiBold" Foreground="#5E6B7A"/></Border>
+       <TextBlock Text="Tổng quan tất cả ổ" FontWeight="SemiBold" FontSize="13.5"/>
+      </DockPanel>
+     </ListBoxItem>
+    </ListBox>
+    <TextBlock DockPanel.Dock="Top" Text="Ổ ĐĨA" Foreground="#8A96A3" FontSize="11" FontWeight="SemiBold" Margin="8,14,0,8"/>
+    <ListBox Name="Drives" BorderThickness="0" Background="Transparent" ItemContainerStyle="{StaticResource Nav}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Danh sách ổ đĩa">
+     <ListBox.ItemTemplate><DataTemplate>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Ellipse Width="10" Height="10" Fill="{Binding Tone}" VerticalAlignment="Top" Margin="0,5,10,0"/>
+       <StackPanel Grid.Column="1">
+        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Text="{Binding Short}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,2,0,0"/>
+       </StackPanel>
+       <TextBlock Grid.Column="2" Text="{Binding Wear}" FontWeight="SemiBold" Foreground="{Binding WearTone}" Margin="8,0,0,0" VerticalAlignment="Top"/>
+      </Grid>
+     </DataTemplate></ListBox.ItemTemplate>
+    </ListBox>
+   </DockPanel>
+  </Border>
+
+  <!-- main -->
+  <Grid Grid.Row="1" Grid.Column="1">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+   <Border Name="AccessNote" Visibility="Collapsed" Background="#FFF7E8" BorderBrush="#F6D9A8" BorderThickness="0,0,0,1" Padding="24,10">
+    <DockPanel>
+     <Button Name="Elevate" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Chạy với quyền quản trị" Margin="12,0,0,0"/>
+     <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#7A4A06" Text="Đang chạy với quyền thường: Windows chặn lệnh SMART pass-through, nên ổ SATA và ổ qua box USB có thể thiếu độ bền, nhiệt độ hoặc không đọc được. NVMe gắn trực tiếp vẫn đọc đủ."/>
+    </DockPanel>
+   </Border>
+
+   <!-- overview -->
+   <ScrollViewer Name="OverviewPanel" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="28,22,12,16">
+     <TextBlock Text="Tổng quan" FontSize="24" FontWeight="SemiBold"/>
+     <TextBlock Name="Summary" Style="{StaticResource Caption}" FontSize="13" Margin="0,4,0,18" Text="Đang tìm ổ đĩa…"/>
+     <ItemsControl Name="Cards">
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate><DataTemplate>
+       <Button Style="{StaticResource CardButton}" AutomationProperties.Name="{Binding Title}">
+        <StackPanel>
+         <DockPanel>
+          <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{Binding BadgeBack}" Margin="10,0,0,0"><TextBlock Text="{Binding Badge}" Foreground="{Binding Tone}" FontSize="12" FontWeight="SemiBold"/></Border>
+          <StackPanel>
+           <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+           <TextBlock Text="{Binding Short}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+          </StackPanel>
+         </DockPanel>
+         <DockPanel Margin="0,16,0,6">
+          <TextBlock DockPanel.Dock="Right" Text="{Binding Wear}" FontSize="22" FontWeight="SemiBold" Foreground="{Binding WearTone}"/>
+          <StackPanel VerticalAlignment="Bottom"><TextBlock Text="Độ bền còn lại" FontWeight="SemiBold"/><TextBlock Text="{Binding WearCaption}" Style="{StaticResource Small}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/></StackPanel>
+         </DockPanel>
+         <ProgressBar Style="{StaticResource Meter}" Value="{Binding WearValue, Mode=OneWay}" Foreground="{Binding WearTone}"/>
+         <UniformGrid Columns="2" Margin="0,14,0,0">
+          <StackPanel Margin="0,0,8,10"><TextBlock Text="Nhiệt độ" Style="{StaticResource Caption}"/><TextBlock Text="{Binding Temp}" FontSize="15" FontWeight="SemiBold" Foreground="{Binding TempTone}"/></StackPanel>
+          <StackPanel Margin="0,0,0,10"><TextBlock Text="Thời gian bật nguồn" Style="{StaticResource Caption}"/><TextBlock Text="{Binding PowerOn}" FontSize="15" FontWeight="SemiBold"/></StackPanel>
+          <StackPanel Margin="0,0,8,10"><TextBlock Text="Tổng ghi" Style="{StaticResource Caption}"/><TextBlock Text="{Binding WrittenShort}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/></StackPanel>
+          <StackPanel Margin="0,0,0,10"><TextBlock Text="Tổng đọc" Style="{StaticResource Caption}"/><TextBlock Text="{Binding ReadShort}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/></StackPanel>
+          <StackPanel Margin="0,0,8,0"><TextBlock Text="Ghi trung bình / ngày" Style="{StaticResource Caption}"/><TextBlock Text="{Binding WritePerDay}" FontSize="15" FontWeight="SemiBold"/></StackPanel>
+          <StackPanel><TextBlock Text="Đọc trung bình / ngày" Style="{StaticResource Caption}"/><TextBlock Text="{Binding ReadPerDay}" FontSize="15" FontWeight="SemiBold"/></StackPanel>
+         </UniformGrid>
+         <Border Background="{Binding BadgeBack}" CornerRadius="7" Padding="10,7" Margin="0,14,0,0"><TextBlock Text="{Binding Headline}" Foreground="{Binding Tone}" TextWrapping="Wrap" MaxHeight="54" TextTrimming="CharacterEllipsis"/></Border>
+        </StackPanel>
+       </Button>
+      </DataTemplate></ItemsControl.ItemTemplate>
+     </ItemsControl>
+    </StackPanel>
+   </ScrollViewer>
+
+   <!-- detail -->
+   <ScrollViewer Name="DetailPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="28,22,28,24">
+     <DockPanel>
+      <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{Binding BadgeBack}" CornerRadius="14" Padding="14,6"><TextBlock Text="{Binding Badge}" Foreground="{Binding Tone}" FontSize="14" FontWeight="SemiBold"/></Border>
+      <StackPanel>
+       <TextBlock Text="{Binding Title}" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap"/>
+       <TextBlock Text="{Binding Meta}" Style="{StaticResource Caption}" FontSize="13" Margin="0,4,0,0"/>
+      </StackPanel>
+     </DockPanel>
+
+     <Border Margin="0,18,0,0" Background="{Binding BadgeBack}" CornerRadius="10" Padding="16,12" BorderBrush="{Binding Tone}" BorderThickness="3,0,0,0">
+      <StackPanel>
+       <TextBlock Text="{Binding Verdict}" FontWeight="SemiBold" Foreground="{Binding Tone}" FontSize="14"/>
+       <ItemsControl ItemsSource="{Binding Reasons}" Margin="0,4,0,0"><ItemsControl.ItemTemplate><DataTemplate>
+        <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,3,0,0"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+       <ItemsControl ItemsSource="{Binding Notes}"><ItemsControl.ItemTemplate><DataTemplate>
+        <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,3,0,0" Foreground="#5E6B7A" FontSize="12"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+      </StackPanel>
+     </Border>
+
+     <UniformGrid Columns="4" Margin="0,16,-12,0">
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Độ bền còn lại · ước tính" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding Wear}" Foreground="{Binding WearTone}" Style="{StaticResource BigFit}"/></Viewbox>
+       <ProgressBar Style="{StaticResource Meter}" Value="{Binding WearValue, Mode=OneWay}" Foreground="{Binding WearTone}" Margin="0,8,0,0"/>
+       <TextBlock Text="{Binding WearDetail}" Style="{StaticResource Small}" Margin="0,6,0,0"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Nhiệt độ hiện tại" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding Temp}" Foreground="{Binding TempTone}" Style="{StaticResource BigFit}"/></Viewbox>
+       <TextBlock Text="{Binding TempDetail}" Style="{StaticResource Small}"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Thời gian bật nguồn" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding PowerOn}" Style="{StaticResource BigFit}"/></Viewbox>
+       <TextBlock Text="{Binding PowerOnDetail}" Style="{StaticResource Small}"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Số lần cấp nguồn" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding Cycles}" Style="{StaticResource BigFit}"/></Viewbox>
+       <TextBlock Text="Bộ đếm của ổ, không phải số lần Windows khởi động" Style="{StaticResource Small}"/></StackPanel></Border>
+     </UniformGrid>
+     <UniformGrid Columns="3" Margin="0,12,-12,0">
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Tổng dữ liệu đã ghi" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding Written}" Style="{StaticResource BigFit}"/></Viewbox>
+       <TextBlock Text="{Binding WrittenDetail}" Style="{StaticResource Small}"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Tổng dữ liệu đã đọc" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding Read}" Style="{StaticResource BigFit}"/></Viewbox>
+       <TextBlock Text="{Binding ReadDetail}" Style="{StaticResource Small}"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Dung lượng ổ" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding Size}" Style="{StaticResource BigFit}"/></Viewbox>
+       <TextBlock Text="{Binding SizeDetail}" Style="{StaticResource Small}"/></StackPanel></Border>
+     </UniformGrid>
+     <UniformGrid Columns="2" Margin="0,12,-12,0">
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Ghi trung bình mỗi ngày" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding WritePerDay}" Style="{StaticResource BigFit}"/></Viewbox>
+       <TextBlock Text="{Binding WritePerDayDetail}" Style="{StaticResource Small}"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+       <TextBlock Text="Đọc trung bình mỗi ngày" Style="{StaticResource Caption}"/>
+       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0"><TextBlock Text="{Binding ReadPerDay}" Style="{StaticResource BigFit}"/></Viewbox>
+       <TextBlock Text="{Binding ReadPerDayDetail}" Style="{StaticResource Small}"/></StackPanel></Border>
+     </UniformGrid>
+
+     <Grid Margin="0,12,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Text="Thông tin thiết bị" Style="{StaticResource Section}"/>
+       <ItemsControl ItemsSource="{Binding Facts}" ItemTemplate="{StaticResource FactRow}"/></StackPanel></Border>
+      <Border Grid.Column="2" Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Text="Chỉ số lỗi và an toàn" Style="{StaticResource Section}"/>
+       <ItemsControl ItemsSource="{Binding Health}" ItemTemplate="{StaticResource FactRow}"/>
+       <TextBlock Text="Thiết bị không cung cấp bộ đếm lỗi chuẩn." Style="{StaticResource Caption}" Visibility="{Binding HealthEmpty}"/></StackPanel></Border>
+     </Grid>
+
+     <Border Style="{StaticResource Card}" Margin="0,12,0,0"><StackPanel>
+      <TextBlock Text="Phân vùng trên ổ" Style="{StaticResource Section}"/>
+      <ItemsControl ItemsSource="{Binding Volumes}"><ItemsControl.ItemTemplate><DataTemplate>
+       <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/><TextBlock Text="{Binding Kind}" Style="{StaticResource Small}" Margin="0,1,0,0"/></StackPanel>
+        <ProgressBar Grid.Column="1" Style="{StaticResource Meter}" Value="{Binding Percent, Mode=OneWay}" Foreground="{Binding Tone}" VerticalAlignment="Center" Margin="12,0"/>
+        <TextBlock Grid.Column="2" Text="{Binding Usage}" VerticalAlignment="Center" MinWidth="240" TextAlignment="Right"/>
+       </Grid></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+      <TextBlock Text="{Binding VolumeNote}" Style="{StaticResource Caption}"/>
+     </StackPanel></Border>
+
+     <Border Style="{StaticResource Card}" Margin="0,12,0,0" Padding="0,16,0,6"><StackPanel>
+      <TextBlock Text="{Binding AttributeTitle}" Style="{StaticResource Section}" Margin="18,0,18,10"/>
+      <DataGrid ItemsSource="{Binding Attributes}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                HorizontalGridLinesBrush="#EEF1F5" BorderThickness="0" Background="White" RowBackground="White" CanUserReorderColumns="False" CanUserResizeRows="False"
+                SelectionMode="Single" Name="AttrGrid" VerticalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False" AutomationProperties.Name="Bảng thuộc tính SMART">
+       <DataGrid.Columns>
+        <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="46"/>
+        <DataGridTextColumn Header="Thuộc tính" Binding="{Binding Name}" Width="2*"/>
+        <DataGridTextColumn Header="Hiện tại" Binding="{Binding Value}" Width="70"/>
+        <DataGridTextColumn Header="Tệ nhất" Binding="{Binding Worst}" Width="66"/>
+        <DataGridTextColumn Header="Ngưỡng" Binding="{Binding Threshold}" Width="66"/>
+        <DataGridTextColumn Header="Giá trị thô" Binding="{Binding Raw}" Width="1.4*"/>
+        <DataGridTextColumn Header="Loại" Binding="{Binding Kind}" Width="90"/>
+        <DataGridTextColumn Header="Trạng thái" Binding="{Binding State}" Width="1.1*"/>
+       </DataGrid.Columns>
+      </DataGrid>
+     </StackPanel></Border>
+
+     <Border Style="{StaticResource Card}" Margin="0,12,0,0"><StackPanel>
+      <DockPanel>
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <TextBlock Text="Giao thức đọc" VerticalAlignment="Center" Foreground="#5E6B7A" Margin="0,0,8,0"/>
+        <ComboBox Name="Route" MinWidth="150" AutomationProperties.Name="Giao thức đọc SMART"/>
+       </StackPanel>
+       <TextBlock Text="Nâng cao" Style="{StaticResource Section}" Margin="0,4,0,0"/>
+      </DockPanel>
+      <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,8" Text="Giữ auto. Chỉ đổi khi box USB không trả SMART và đã biết chipset (sat: SATA–USB; sntjmicron / sntasmedia / sntrealtek: NVMe–USB)."/>
+      <DockPanel Margin="0,4,0,8">
+       <Button Name="Calibrate" DockPanel.Dock="Left" Content="Kiểm chứng bộ đếm" VerticalAlignment="Top" ToolTip="Đọc thử 1 GiB trực tiếp từ ổ (không ghi) và so với độ tăng của bộ đếm SMART"/>
+       <TextBlock Text="Đọc thử 1 GiB trực tiếp từ ổ (không ghi dữ liệu) rồi so với độ tăng của bộ đếm SMART: xác nhận độ chính xác của bộ đếm chuẩn và đo đơn vị thật của thuộc tính hãng 241/242." Style="{StaticResource Caption}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+      </DockPanel>
+      <TextBlock Text="{Binding CalibrationInfo}" TextWrapping="Wrap" Margin="0,0,0,8" Foreground="#1D4ED8"/>
+      <Expander Header="Báo cáo gốc smartctl và bộ đếm thô" Margin="0,4,0,0">
+       <TextBox Text="{Binding Report, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Margin="0,8,0,0" Padding="8" Height="320"
+                HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" BorderBrush="#E3E8EF" Background="#FAFBFC" AutomationProperties.Name="Báo cáo SMART"/>
+      </Expander>
+     </StackPanel></Border>
+    </StackPanel>
+   </ScrollViewer>
+  </Grid>
+
+  <!-- status bar -->
+  <Border Grid.Row="2" Grid.ColumnSpan="2" Background="White" BorderBrush="#E3E8EF" BorderThickness="0,1,0,0" Padding="20,7">
+   <DockPanel>
+    <TextBlock Name="Clock" DockPanel.Dock="Right" Foreground="#7A8694" FontSize="12"/>
+    <TextBlock Name="Status" Foreground="#5E6B7A" FontSize="12" Text="Đang tìm ổ đĩa…" TextTrimming="CharacterEllipsis"/>
+   </DockPanel>
+  </Border>
+ </Grid>
+</Window>

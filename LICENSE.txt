@@ -1,0 +1,18 @@
+SSDCheck frontend (SsdCheck.cs, Dashboard.cs, Dashboard.xaml, app.manifest, ssdcheck.ico, make-icon.ps1, build.ps1 and the check/verify scripts): Zero-Clause BSD (0BSD).
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Separate bundled program smartctl and its drive database are distributed
+under GPL-2.0-or-later, not under 0BSD. Use --sources for the GPL text,
+corresponding smartmontools release source and exact embedded drivedb.h.
+drivedb-ssdcheck.h (SSDCheck's drive database additions, in drivedb.h format) is
+distributed under GPL-2.0-or-later as well, so its entries can be contributed upstream.
