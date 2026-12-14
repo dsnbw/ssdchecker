@@ -105,7 +105,7 @@ static partial class SsdCheck {
         public string WearCaption {
             get {
                 if (!Ready) return "";
-                if (FromVendor) return "Đã dùng " + Data.VendorUsed + "% · theo thuộc tính hãng" + (Doubtful ? " (ô chuẩn bị sai)" : "");
+                if (FromVendor) return "Đã dùng " + Data.VendorUsed + "% · theo thuộc tính SMART" + (Data.WearInverted ? " (ô 7:8 báo ngược % còn lại)" : Doubtful ? " (ô chuẩn bị sai)" : "");
                 if (Doubtful) return "Firmware báo " + Data.Used + "% nhưng không phải hao mòn thật";
                 if (Data.Used.HasValue) return "Đã dùng " + Data.Used + (Is(Data.Used, 255) ? "+" : "") + "% · " + (Data.IsNvme ? "NVMe Percentage Used" : Data.IsAta ? "ATA Device Statistics" : "SCSI endurance");
                 return Data.IsRotational ? "HDD: không có chỉ số hao mòn NAND" : "Ổ không cung cấp chỉ số hao mòn";
@@ -114,7 +114,7 @@ static partial class SsdCheck {
         public string WearDetail {
             get {
                 if (!Ready) return "";
-                if (FromVendor) return "Theo " + Data.VendorWearVi + ". " + (Doubtful ? "Ô chuẩn báo " + Data.Used + "% nhưng không phải hao mòn." : "Ổ không có chỉ số chuẩn.")
+                if (FromVendor) return "Theo " + Data.VendorWearVi + ". " + (Data.WearInverted ? "Ô chuẩn 7:8 báo " + Data.Used + "% là % còn lại bị ghi ngược." : Doubtful ? "Ô chuẩn báo " + Data.Used + "% nhưng không phải hao mòn." : "Ổ không có chỉ số chuẩn.")
                     + (Data.VendorWearRank >= 3 ? " Độ tin cậy thấp: tên thuộc tính là tên mặc định." : "");
                 if (Doubtful) return "Ô Percentage Used của firmware báo " + Data.Used + "% nhưng đã được chứng minh không phải hao mòn" + (Data.WearLimit.HasValue ? " (lượng ghi chỉ gây tối đa ~" + Data.WearLimit + "%)" : "") + ". Ổ không có thuộc tính hãng nào đủ tin cậy để thay thế. Xem phần Lưu ý.";
                 if (Data.Used.HasValue) return "Đã dùng " + Data.Used + (Is(Data.Used, 255) ? "+" : "") + "% theo " + Data.WearSource + ". Ước tính của nhà sản xuất, không phải dự báo ngày hỏng.";
@@ -158,7 +158,8 @@ static partial class SsdCheck {
             if (amount == null) return Data.IsAta ? "Ổ không có bộ đếm chuẩn (Device Statistics). Dùng “Kiểm chứng bộ đếm” ở mục Nâng cao để đo đơn vị thuộc tính của hãng." : "Ổ không cung cấp bộ đếm chuẩn";
             string other = "= " + Other(amount.High);
             if (amount.Wraps.Sign > 0) return other + " · khôi phục: bộ đếm chuẩn 32-bit quay vòng " + amount.Wraps + " lần → " + amount.Wraps + " × 2³² + " + Vi(amount.StdRaw) + " sector × " + amount.UnitBytes + " B; xác minh bằng thuộc tính " + amount.VendorId + " = " + Vi(amount.VendorRaw) + " × " + Unit(amount.VendorUnit) + " (lệch " + Vi(BigInteger.Abs(amount.Residual)) + " B)";
-            if (amount.Unverified) return other + " · thuộc tính hãng " + amount.VendorId + " “" + amount.VendorName + "” = " + Vi(amount.Units) + " × " + Unit(amount.UnitBytes) + "; đơn vị lấy theo tên trong drivedb, CHƯA kiểm chứng. Bấm “Kiểm chứng bộ đếm” (mục Nâng cao) để đo đơn vị thật.";
+            if (amount.VerifiedDb) return other + " · thuộc tính hãng " + amount.VendorId + " “" + amount.VendorName + "” = " + Vi(amount.Units) + " × " + Unit(amount.UnitBytes) + " (đơn vị đã kiểm chứng trong cơ sở dữ liệu SSDCheck)";
+            if (amount.Unverified) return other + " · thuộc tính hãng " + amount.VendorId + " “" + amount.VendorName + "” = " + Vi(amount.Units) + " × " + Unit(amount.UnitBytes) + "; đơn vị ước tính theo drivedb/bộ điều khiển, CHƯA đo trực tiếp. Bấm “Kiểm chứng bộ đếm” (mục Nâng cao) để xác minh.";
             if (!amount.Vendor && amount.UnitBytes == 1000000) return other + " · nhật ký lỗi SCSI, tổng byte đã xử lý (chuẩn SPC), chính xác đến ±0,5 MB";
             if (amount.Step.Sign > 0) return other + " · ổ chỉ đếm theo bước " + Unit(amount.Step) + ": " + Vi(amount.Low / amount.Step) + " bước (≥ " + Vi(amount.Low) + " B, < " + Vi(amount.High + 1) + " B); khớp tuyệt đối thuộc tính 241/242";
             if (amount.Vendor) return other + " · thuộc tính hãng " + Vi(amount.Units) + " × " + Unit(amount.UnitBytes) + " (đơn vị đo thực nghiệm " + amount.Calibrated.ToString("dd/MM/yyyy") + ")";
@@ -199,7 +200,7 @@ static partial class SsdCheck {
                 if (Data == null) return new FactItem[0];
                 var list = new List<FactItem>();
                 Action<string, string> add = (label, value) => { if (!string.IsNullOrWhiteSpace(value)) list.Add(Fact(label, value)); };
-                add("Mẫu ổ", Data.Model ?? Name); add("Dòng sản phẩm", Data.Family); add("Số sê-ri", Data.Serial); add("Firmware", Data.Firmware);
+                add("Mẫu ổ", Data.Model ?? Name); add("Dòng sản phẩm", Data.Family ?? (Data.DetectedProfile == null ? null : Data.DetectedProfile + " (nhận diện tự động)")); add("Số sê-ri", Data.Serial); add("Firmware", Data.Firmware);
                 add("Loại", Data.Kind); add("Kích thước", Data.FormFactor); add("Giao tiếp", Data.Interface); add("Kết nối (Windows)", Data.Bus);
                 add("Giao thức SMART", Join(" · ", Data.Protocol, Data.Transport == null ? null : "-d " + Data.Transport)); add("Chế độ đọc", Data.ModeUsed);
                 add("Kích thước sector", Data.SectorSize); add("TRIM", Data.Trim); add("Chuẩn ATA", Data.Standard); add("Số ổ (Windows)", Number.ToString());

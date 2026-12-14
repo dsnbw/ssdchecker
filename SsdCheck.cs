@@ -95,7 +95,7 @@ static partial class SsdCheck {
         public bool Vendor; public DateTime Calibrated;
         public BigInteger Wraps, StdRaw, VendorRaw, VendorUnit, Residual; public int VendorId;
         public BigInteger Step;   // > 0: the device only counts whole steps of this size (true value in [Low, Low + Step))
-        public bool Unverified; public string VendorName;   // vendor attribute whose unit comes only from its drivedb name
+        public bool Unverified, VerifiedDb; public string VendorName;   // vendor attribute whose unit comes from drivedb or controller profile
         public string Format(int places) { var low = Metric(Low, places); var high = Metric(High, places); return low == high ? high : low + " .. " + high; }
         public string Raw { get { return (Low == High ? "" : Low + " .. ") + High + " B"; } }
         public override string ToString() { return Format(9) + " (" + Raw + "; " + Source + ")"; }
@@ -115,9 +115,10 @@ static partial class SsdCheck {
         public readonly List<VolumeRow> Volumes = new List<VolumeRow>();
         public string VolumeError;
         public BigInteger? VendorUnit;
-        public BigInteger? WearLimit; public string WearIssue, WearIssueEn;            // wear indicator vs. host writes consistency
+        public BigInteger? WearLimit; public string WearIssue, WearIssueEn; public bool WearInverted; // wear indicator vs. host writes / inversion
         public BigInteger? VendorUsed; public string VendorWearVi, VendorWearEn; public int VendorWearRank; // fallback wear from vendor attributes
-        public BigInteger? AvgErase, MaxErase, MinErase, RatedErase;                   // NAND erase counts (named vendor attributes)
+        public BigInteger? AvgErase, MaxErase, MinErase, RatedErase;                   // NAND erase counts (named vendor attributes or profile)
+        public string DetectedProfile, StdTrafficIssue, StdTrafficIssueEn;             // controller/vendor profile & standard traffic anomaly
         public DateTime? Since; public BigInteger? SinceHours, SinceWritten, SinceUsed; // first locally recorded reading
         public BigInteger? MaxUsed;                                                    // highest wear indicator seen before this reading
         public DateTime? LastSeen; public BigInteger? SinceRead;                      // history: previous reading time, first read total
@@ -126,7 +127,7 @@ static partial class SsdCheck {
         public BigInteger? CalendarWritePerDay, CalendarReadPerDay; public double? CalendarHoursPerDay; public double CalendarDays; // since first reading
         public string Raw, Text;
         public DateTime Time;
-        public bool HasData { get { return Health != null || Used.HasValue || Cycles.HasValue || Hours.HasValue || Temp.HasValue || Read != null || Written != null; } }
+        public bool HasData { get { return Health != null || Used.HasValue || VendorUsed.HasValue || Cycles.HasValue || Hours.HasValue || Temp.HasValue || Read != null || Written != null; } }
     }
 
     // ---------- health assessment ----------
@@ -160,13 +161,13 @@ static partial class SsdCheck {
         else if (current.HasValue && operating > 0 && current >= operating) flag(2, "Nhiệt độ " + current + " °C đạt giới hạn vận hành " + operating + " °C của ổ. Kiểm tra tản nhiệt, luồng gió.", "Temperature " + current + " C at operating limit " + operating + " C.");
         var errors = Count(nvme, "media_errors");
         if (Gt(errors, 0)) flag(2, "Có " + errors + " lỗi toàn vẹn dữ liệu (media errors) tích lũy. Kiểm tra bản sao lưu và theo dõi bộ đếm.", errors + " media/data integrity errors recorded.");
-        var reallocated = Attribute(report, "Reallocated_Sector_Ct");
+        var reallocated = Attribute(report, "Reallocated_Sector_Ct", "Reallocated_Block_Count", "Realloc_Flash_Blocks_Ct", "Reallocated_NAND_Blocks");
         if (Gt(reallocated, 0)) flag(2, "Có " + reallocated + " sector đã bị tái phân bổ (SMART 5). Sao lưu và theo dõi xem số này có tăng không.", reallocated + " reallocated sectors (attribute 5).");
-        var pending = Attribute(report, "Current_Pending_Sector") ?? Stat(report, 3, 56);
+        var pending = Attribute(report, "Current_Pending_Sector", "Pending_Sector_Count", "Current_Pending_ECC_Count") ?? Stat(report, 3, 56);
         if (Gt(pending, 0)) flag(2, "Có " + pending + " sector đang chờ tái phân bổ (không đọc ổn định). Sao lưu ngay dữ liệu quan trọng.", pending + " pending/candidate sectors.");
-        var offline = Attribute(report, "Offline_Uncorrectable");
+        var offline = Attribute(report, "Offline_Uncorrectable", "Uncor_Read_Error_Ct", "Offline_Scan_Uncorrect_Ct");
         if (Gt(offline, 0)) flag(2, "Có " + offline + " sector lỗi không sửa được khi tự quét (SMART 198). Sao lưu và kiểm tra bề mặt ổ.", offline + " offline uncorrectable sectors (attribute 198).");
-        var uncorrectable = Stat(report, 4, 8) ?? Attribute(report, "Reported_Uncorrect");
+        var uncorrectable = Stat(report, 4, 8) ?? Attribute(report, "Reported_Uncorrect", "Uncorrectable_Error_Cnt", "Uncorrectable_ECC_Ct");
         if (Gt(uncorrectable, 0)) flag(2, "Ổ đã báo " + uncorrectable + " lỗi không sửa được cho máy chủ. Kiểm tra bản sao lưu.", uncorrectable + " reported uncorrectable errors.");
         if ((status & 32) != 0) flag(2, "Thuộc tính SMART từng chạm ngưỡng trong quá khứ. Xem bảng thuộc tính (cột Trạng thái).", "An attribute was at/below threshold in the past.");
         if ((status & 128) != 0) flag(2, "Nhật ký tự kiểm tra (self-test) có lần chạy báo lỗi. Sao lưu và chạy lại kiểm tra.", "Self-test log contains errors.");
@@ -224,10 +225,10 @@ static partial class SsdCheck {
         public BigInteger Bytes; public BigInteger? StdDelta, StdUnit, VendorDelta, VendorUnit; public string VendorName; public DateTime Time;
         public string Key;
     }
-    static readonly long[] VendorUnits = { 512, 4096, 65536, 1048576, 33554432, 1000000000, 1073741824 };
+    static readonly long[] VendorUnits = { 512, 4096, 65536, 1048576, 16777216, 33554432, 1000000000, 1073741824 };
     static XElement VendorCounter(XElement report, int id) {
         return Items(At(report, "ata_smart_attributes", "table")).FirstOrDefault(row => Text(row, "id") == id.ToString(CultureInfo.InvariantCulture)
-            && Regex.IsMatch(Text(row, "name") ?? "", "(?i)(lba|read|writ|host|gib|gb|mib|32mib)"));
+            && Regex.IsMatch(Text(row, "name") ?? "", "(?i)(lba|read|writ|host|gib|gb|mib|16mib|32mib|wts|rds)"));
     }
     static BigInteger? VendorValue(XElement report, int id) {
         var row = VendorCounter(report, id);
@@ -235,25 +236,26 @@ static partial class SsdCheck {
     }
     static string CalibrationKey(Snapshot snap) { return (snap.Model + "|" + snap.Serial + "|" + snap.Firmware).Replace('\t', ' ').Replace('\n', ' '); }
     static string CalibrationFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SSDCheck", "calibration.tsv"); } }
-    static BigInteger? StoredVendorUnit(Snapshot snap, out DateTime when) {
-        when = DateTime.MinValue;
+    static BigInteger? StoredVendorUnit(Snapshot snap, out DateTime when, out bool measured) {
+        when = DateTime.MinValue; measured = false;
         try {
-            if (!File.Exists(CalibrationFile)) return null;
+            if (snap.Model == null || snap.Serial == null || !File.Exists(CalibrationFile)) return null;
             var key = CalibrationKey(snap);
             foreach (var line in File.ReadAllLines(CalibrationFile, Encoding.UTF8).Reverse()) {
                 var cells = line.Split('\t');
                 if (cells.Length >= 3 && cells[0] == key) {
                     DateTime.TryParse(cells[2], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out when);
+                    measured = cells.Length >= 4 && string.Equals(cells[3], "measured", StringComparison.OrdinalIgnoreCase);
                     return Number(cells[1]);
                 }
             }
         } catch (IOException) { } catch (UnauthorizedAccessException) { }
         return null;
     }
-    static void StoreVendorUnit(Calibration c) {
+    static void StoreVendorUnit(Calibration c, bool measured) {
         if (!c.VendorUnit.HasValue || c.Key == null) return;
         Directory.CreateDirectory(Path.GetDirectoryName(CalibrationFile));
-        File.AppendAllText(CalibrationFile, c.Key + "\t" + c.VendorUnit + "\t" + c.Time.ToString("o", CultureInfo.InvariantCulture) + Environment.NewLine, Encoding.UTF8);
+        File.AppendAllText(CalibrationFile, c.Key + "\t" + c.VendorUnit + "\t" + c.Time.ToString("o", CultureInfo.InvariantCulture) + "\t" + (measured ? "measured" : "inferred") + Environment.NewLine, Encoding.UTF8);
     }
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
@@ -311,11 +313,11 @@ static partial class SsdCheck {
             var best = VendorUnits.OrderBy(u => Math.Abs(Math.Log(measured / u))).First();
             if (Ge(result.VendorDelta, 16) && Math.Abs(measured / best - 1) <= 0.15) result.VendorUnit = best;
         }
-        if (result.VendorUnit.HasValue) StoreVendorUnit(result);
+        if (result.VendorUnit.HasValue) StoreVendorUnit(result, true);
         return result;
     }
     static string Unit(BigInteger bytes) {
-        return bytes == 33554432L ? "32 MiB" : bytes == 1073741824L ? "1 GiB" : bytes == 1048576L ? "1 MiB" : bytes == 65536L ? "64 KiB" : bytes == 1000000000L ? "1 GB" : Vi(bytes) + " B";
+        return bytes == 33554432L ? "32 MiB" : bytes == 16777216L ? "16 MiB" : bytes == 1073741824L ? "1 GiB" : bytes == 1048576L ? "1 MiB" : bytes == 65536L ? "64 KiB" : bytes == 1000000000L ? "1 GB" : Vi(bytes) + " B";
     }
 
     // ---------- smartctl process ----------
@@ -365,24 +367,72 @@ static partial class SsdCheck {
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool GetDiskFreeSpaceEx(string root, out ulong available, out ulong total, out ulong free);
     static readonly string[] BusTypes = "Unknown SCSI ATAPI ATA IEEE1394 SSA FibreChannel USB RAID iSCSI SAS SATA SD MMC Virtual FileBackedVirtual Spaces NVMe SCM UFS".Split();
-    static BigInteger? WindowsDisk(uint disk, out string bus) {
-        bus = null;
+    sealed class WinDiskInfo {
+        public BigInteger? Size, LogicalSector, PhysicalSector;
+        public string Bus, Model;
+        public int? MediaType, SpindleSpeed;
+    }
+    static WinDiskInfo WindowsDiskInfo(uint disk) {
+        var info = new WinDiskInfo();
         try {
-            using (var query = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT Size,BusType FROM MSFT_Disk WHERE Number=" + disk))
+            using (var query = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT Size,BusType,Model FROM MSFT_Disk WHERE Number=" + disk))
             using (var items = query.Get()) foreach (ManagementBaseObject item in items) {
                 var index = Number(Convert.ToString(item["BusType"], CultureInfo.InvariantCulture));
-                if (index.HasValue && index < BusTypes.Length) bus = BusTypes[(int)index.Value];
-                return Number(Convert.ToString(item["Size"], CultureInfo.InvariantCulture));
+                if (index.HasValue && index < BusTypes.Length) info.Bus = BusTypes[(int)index.Value];
+                info.Size = Number(Convert.ToString(item["Size"], CultureInfo.InvariantCulture));
+                info.Model = item["Model"] as string;
+                break;
             }
         } catch (ManagementException) { } catch (UnauthorizedAccessException) { } catch (COMException) { }
         try {
-            using (var query = new ManagementObjectSearcher("SELECT Size,InterfaceType FROM Win32_DiskDrive WHERE Index=" + disk))
+            using (var query = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT MediaType,SpindleSpeed,LogicalSectorSize,PhysicalSectorSize FROM MSFT_PhysicalDisk WHERE DeviceId='" + disk + "'"))
             using (var items = query.Get()) foreach (ManagementBaseObject item in items) {
-                bus = bus ?? (string)item["InterfaceType"];
-                return Number(Convert.ToString(item["Size"], CultureInfo.InvariantCulture));
+                var mt = Number(Convert.ToString(item["MediaType"], CultureInfo.InvariantCulture));
+                if (mt.HasValue && mt.Value <= int.MaxValue) info.MediaType = (int)mt.Value;
+                var sp = Number(Convert.ToString(item["SpindleSpeed"], CultureInfo.InvariantCulture));
+                if (sp.HasValue && sp.Value <= int.MaxValue) info.SpindleSpeed = (int)sp.Value;
+                info.LogicalSector = Number(Convert.ToString(item["LogicalSectorSize"], CultureInfo.InvariantCulture));
+                info.PhysicalSector = Number(Convert.ToString(item["PhysicalSectorSize"], CultureInfo.InvariantCulture));
+                break;
             }
         } catch (ManagementException) { } catch (UnauthorizedAccessException) { } catch (COMException) { }
-        return null;
+        if (!info.Size.HasValue || info.Bus == null || !info.LogicalSector.HasValue || info.Model == null) {
+            try {
+                using (var query = new ManagementObjectSearcher("SELECT Size,InterfaceType,BytesPerSector,Model FROM Win32_DiskDrive WHERE Index=" + disk))
+                using (var items = query.Get()) foreach (ManagementBaseObject item in items) {
+                    info.Bus = info.Bus ?? (item["InterfaceType"] as string);
+                    info.Model = info.Model ?? (item["Model"] as string);
+                    if (!info.Size.HasValue) info.Size = Number(Convert.ToString(item["Size"], CultureInfo.InvariantCulture));
+                    if (!info.LogicalSector.HasValue) info.LogicalSector = Number(Convert.ToString(item["BytesPerSector"], CultureInfo.InvariantCulture));
+                    break;
+                }
+            } catch (ManagementException) { } catch (UnauthorizedAccessException) { } catch (COMException) { }
+        }
+        return info;
+    }
+    static string UsbVendorId(uint disk) {
+        try {
+            string pnp = null;
+            using (var query = new ManagementObjectSearcher("SELECT PNPDeviceID FROM Win32_DiskDrive WHERE Index=" + disk))
+            using (var items = query.Get()) foreach (ManagementBaseObject item in items) { pnp = item["PNPDeviceID"] as string; break; }
+            if (pnp == null) return "";
+            var direct = Regex.Match(pnp, @"VID_([0-9a-fA-F]{4})");
+            if (direct.Success) return direct.Groups[1].Value.ToLowerInvariant();
+            using (var query = new ManagementObjectSearcher("SELECT PNPDeviceID FROM Win32_PnPEntity WHERE PNPDeviceID LIKE 'USB\\\\VID_%'"))
+            using (var items = query.Get()) {
+                var vids = new HashSet<string>();
+                foreach (ManagementBaseObject item in items) {
+                    var id = item["PNPDeviceID"] as string;
+                    var m = id == null ? Match.Empty : Regex.Match(id, @"VID_([0-9a-fA-F]{4})");
+                    if (m.Success) {
+                        var v = m.Groups[1].Value.ToLowerInvariant();
+                        if (v == "152d" || v == "174c" || v == "0bda" || v == "0781" || v == "13fe") vids.Add(v);
+                    }
+                }
+                if (vids.Count == 1) return vids.First();
+            }
+        } catch (ManagementException) { } catch (UnauthorizedAccessException) { } catch (COMException) { }
+        return "";
     }
     static IEnumerable<string> AccessPaths(uint disk) {
         var paths = new List<string>();
@@ -422,29 +472,60 @@ static partial class SsdCheck {
         if ((status & 3) != 0) return Messages(report).Any(m => m.IndexOf("USB bridge", StringComparison.OrdinalIgnoreCase) >= 0 || m.IndexOf("specify device type", StringComparison.OrdinalIgnoreCase) >= 0);
         return Text(report, "device", "protocol") == "SCSI" && At(report, "smart_status") == null && At(report, "endurance_used") == null;
     }
-    // "sat" is the standard SCSI/ATA Translation (rejected harmlessly by non-SAT bridges); vendor NVMe pass-through
-    // modes are tried only after it and only for the matching USB vendor id reported by smartctl.
-    static IEnumerable<string> BridgeCandidates(XElement report) {
+    // "sat" / "sat,12" are standard SCSI/ATA Translation (rejected harmlessly by non-SAT bridges); vendor NVMe pass-through
+    // modes are tried only after them and only for the matching USB vendor id reported by smartctl or Windows PnP.
+    static IEnumerable<string> BridgeCandidates(XElement report, uint disk) {
         yield return "sat";
+        yield return "sat,12";
         var match = Messages(report).Select(m => Regex.Match(m, @"0x([0-9a-fA-F]{4}):0x[0-9a-fA-F]{4}")).FirstOrDefault(m => m.Success);
-        string vid = match == null ? "" : match.Groups[1].Value.ToLowerInvariant();
+        string vid = match != null ? match.Groups[1].Value.ToLowerInvariant() : UsbVendorId(disk);
         if (vid == "152d") yield return "sntjmicron";
-        if (vid == "174c") yield return "sntasmedia";
+        if (vid == "174c" || vid == "0781" || vid == "13fe") yield return "sntasmedia";
         if (vid == "0bda") yield return "sntrealtek";
+    }
+    static IEnumerable<string> InternalCandidates(string bus, WinDiskInfo win) {
+        bool isNvmeBus = string.Equals(bus, "NVMe", StringComparison.OrdinalIgnoreCase);
+        bool isRaid = string.Equals(bus, "RAID", StringComparison.OrdinalIgnoreCase);
+        if (isNvmeBus) { yield return "nvme"; yield break; }
+        if (isRaid) {
+            if (win != null && win.Model != null && win.Model.IndexOf("NVMe", StringComparison.OrdinalIgnoreCase) >= 0) yield return "nvme";
+            yield return "sat";
+            yield return "ata";
+            yield return "nvme";
+            yield break;
+        }
+        if (string.Equals(bus, "SATA", StringComparison.OrdinalIgnoreCase) || string.Equals(bus, "ATA", StringComparison.OrdinalIgnoreCase) || string.Equals(bus, "SCSI", StringComparison.OrdinalIgnoreCase)) {
+            yield return "sat";
+            yield return "ata";
+        }
     }
     static Snapshot Probe(uint disk, string mode) {
         var snap = new Snapshot { Number = disk, Mode = mode, ModeUsed = mode, Time = DateTime.Now };
-        string bus; var windowsSize = WindowsDisk(disk, out bus); snap.Bus = bus;
+        var winInfo = WindowsDiskInfo(disk);
+        string bus = winInfo.Bus; var windowsSize = winInfo.Size; snap.Bus = bus;
         string device = "/dev/pd" + disk;
         int status;
         var report = Read(device, mode, "-x", out status);
         if (mode == "auto" && string.Equals(bus, "USB", StringComparison.OrdinalIgnoreCase) && NeedsBridgeProbe(report, status)) {
-            foreach (var candidate in BridgeCandidates(report)) {
+            foreach (var candidate in BridgeCandidates(report, disk)) {
                 int next; XElement alternative;
                 try { alternative = Read(device, candidate, "-x", out next); }
                 catch (IOException) { continue; } catch (XmlException) { continue; } catch (TimeoutException) { continue; }
                 if ((next & 3) == 0 && (At(alternative, "smart_status") != null || At(alternative, "nvme_smart_health_information_log") != null || At(alternative, "ata_smart_attributes") != null)) {
                     report = alternative; status = next; snap.ModeUsed = "auto → " + candidate; break;
+                }
+            }
+        } else if (mode == "auto" && !string.Equals(bus, "USB", StringComparison.OrdinalIgnoreCase) && ((status & 3) != 0 || (Text(report, "device", "protocol") == "SCSI" && At(report, "smart_status") == null && At(report, "endurance_used") == null))) {
+            // Avoid redundant retries when the only failure is missing admin permissions (Error=5).
+            bool denied = Messages(report).Any(m => m.IndexOf("Error=5", StringComparison.OrdinalIgnoreCase) >= 0 || m.IndexOf("denied", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (!denied) {
+                foreach (var candidate in InternalCandidates(bus, winInfo).Distinct()) {
+                    int next; XElement alternative;
+                    try { alternative = Read(device, candidate, "-x", out next); }
+                    catch (IOException) { continue; } catch (XmlException) { continue; } catch (TimeoutException) { continue; }
+                    if ((next & 3) == 0 && (At(alternative, "smart_status") != null || At(alternative, "nvme_smart_health_information_log") != null || At(alternative, "ata_smart_attributes") != null)) {
+                        report = alternative; status = next; snap.ModeUsed = "auto → " + candidate; break;
+                    }
                 }
             }
         }
@@ -454,7 +535,7 @@ static partial class SsdCheck {
         var nvme = At(report, "nvme_smart_health_information_log");
         snap.Protocol = Text(report, "device", "protocol"); snap.Transport = Text(report, "device", "type");
         snap.IsNvme = nvme != null || snap.Protocol == "NVMe"; snap.IsAta = snap.Protocol == "ATA";
-        snap.Model = Text(report, "model_name") ?? Join(" ", Text(report, "scsi_vendor"), Text(report, "scsi_product")) ?? Text(report, "product");
+        snap.Model = Text(report, "model_name") ?? Join(" ", Text(report, "scsi_vendor"), Text(report, "scsi_product")) ?? Text(report, "product") ?? winInfo.Model;
         snap.Family = Text(report, "model_family"); snap.Serial = Text(report, "serial_number");
         snap.Firmware = Text(report, "firmware_version") ?? Text(report, "scsi_revision") ?? Text(report, "revision");
         var capSmart = Count(At(report, "user_capacity"), "bytes") ?? Count(report, "nvme_total_capacity");
@@ -467,20 +548,27 @@ static partial class SsdCheck {
             Volumes(snap);
             return snap;
         }
-        // device description
+        // device description (fall back to Windows MSFT_PhysicalDisk when smartctl lacks admin IDENTIFY data)
         var rpm = Int(report, "rotation_rate");
-        snap.IsRotational = rpm > 0;
-        snap.Kind = snap.IsNvme ? "SSD · NVMe" : rpm == 0 ? "SSD" : rpm > 0 ? "HDD · " + rpm + " rpm" : null;
+        bool winHdd = winInfo.MediaType == 3 || (winInfo.SpindleSpeed.HasValue && winInfo.SpindleSpeed.Value > 0);
+        bool winSsd = winInfo.MediaType == 4 || winInfo.MediaType == 5;
+        snap.IsRotational = rpm.HasValue ? rpm > 0 : winHdd;
+        snap.Kind = snap.IsNvme ? "SSD · NVMe"
+            : rpm == 0 ? "SSD"
+            : rpm > 0 ? "HDD · " + rpm + " rpm"
+            : winSsd ? "SSD"
+            : winHdd ? (winInfo.SpindleSpeed > 0 ? "HDD · " + winInfo.SpindleSpeed + " rpm" : "HDD") : null;
         snap.FormFactor = Text(report, "form_factor", "name");
         string sata = Text(report, "sata_version", "string"), now = Text(report, "interface_speed", "current", "string"), max = Text(report, "interface_speed", "max", "string");
         snap.Interface = snap.IsNvme ? (Text(report, "nvme_version", "string") == null ? "NVMe" : "NVMe " + Text(report, "nvme_version", "string"))
             : Join(" · ", sata, now == null ? null : now + (max != null && max != now ? " (tối đa " + max + ")" : ""));
-        var logical = Count(report, "logical_block_size"); var physical = Count(report, "physical_block_size");
+        var logical = Count(report, "logical_block_size") ?? winInfo.LogicalSector;
+        var physical = Count(report, "physical_block_size") ?? winInfo.PhysicalSector;
         snap.SectorSize = logical == null ? null : logical + " B" + (physical.HasValue && physical != logical ? " logic / " + physical + " B vật lý" : "");
         string trim = Text(report, "trim", "supported");
         snap.Trim = trim == "true" ? "Có" : trim == "false" ? "Không" : null;
         snap.Standard = Text(report, "ata_version", "string");
-        // wear (standard sources only)
+        // wear (standard sources only; validated and supplemented below)
         BigInteger? used = snap.IsNvme ? Count(nvme, "percentage_used") : snap.IsAta ? Stat(report, 7, 8) : snap.Protocol == "SCSI" ? Count(At(report, "endurance_used"), "current_percent") : null;
         if (snap.IsAta && !used.HasValue && !snap.IsRotational) {
             try {
@@ -502,36 +590,25 @@ static partial class SsdCheck {
         snap.CyclesSource = !snap.Cycles.HasValue ? null : snap.IsNvme ? "NVMe SMART/Health log" : Stat(report, 1, 8).HasValue ? "ATA Device Statistics 1:8" : "SMART power_cycle_count";
         snap.Read = Traffic(snap.IsNvme ? Count(nvme, "data_units_read") : Stat(report, 1, 40), snap.IsNvme ? 512 : logical, snap.IsNvme);
         snap.Written = Traffic(snap.IsNvme ? Count(nvme, "data_units_written") : Stat(report, 1, 24), snap.IsNvme ? 512 : logical, snap.IsNvme);
-        if (snap.IsAta && (snap.Read == null || snap.Written == null)) {
-            // 1) unit measured on this drive (Kiểm chứng bộ đếm), 2) unit stated by a curated drivedb attribute name, checked below
-            DateTime when; var unit = StoredVendorUnit(snap, out when);
-            if (unit.HasValue) {
-                if (snap.Read == null) snap.Read = VendorAmount(VendorValue(report, 242), unit.Value, "242", when);
-                if (snap.Written == null) snap.Written = VendorAmount(VendorValue(report, 241), unit.Value, "241", when);
-            }
-            if (snap.Read == null) snap.Read = NamedVendorAmount(report, false, logical ?? 512);
-            if (snap.Written == null) snap.Written = NamedVendorAmount(report, true, logical ?? 512);
-        }
         if (snap.Protocol == "SCSI" && !snap.IsNvme) {
             // SAS / SCSI (also USB disks that only answer SCSI): SPC error counter log parameter 5 "total bytes processed",
             // printed by smartctl as decimal gigabytes with 3 decimals, i.e. +/- 0.5 MB. 0 means not reported.
             if (snap.Read == null) snap.Read = ScsiAmount(report, "read");
             if (snap.Written == null) snap.Written = ScsiAmount(report, "write");
         }
-        CheckRates(snap);
         snap.Temp = Int(report, "temperature", "current"); snap.TempMax = Int(report, "temperature", "lifetime_max"); snap.TempMin = Int(report, "temperature", "lifetime_min");
         snap.TempWarn = Int(report, "temperature", "op_limit_max"); snap.TempCrit = Int(report, "temperature", "critical_limit_max");
         if (snap.TempWarn <= 0) snap.TempWarn = null;
         if (snap.TempCrit <= 0) snap.TempCrit = null;
         snap.Assessment = Assess(report, status, snap.Used, snap.AttributeOnly);
         Counters(snap, report, nvme);
-        VendorCrossCheck(snap, report);
-        CheckRates(snap);   // again, on wrap-reconstructed totals
-        History(snap);
+        Volumes(snap);                                     // gather mounted volume occupancy BEFORE validating traffic and wear
+        ValidateTraffic(snap, report, logical ?? 512);     // detect wrap/step/wrong-unit DevStat, apply fallbacks and rate checks
+        LoadHistory(snap);                                 // read prior baseline (resets if unit changed incompatibly)
         AttributeTable(snap, report, nvme);
-        Volumes(snap);
-        Usage(snap);   // after Volumes: the wear check compares the indicator with the occupied share of the drive
-        VendorWear(snap, report);   // after Usage: replaces a missing or disproven standard indicator
+        Usage(snap);                                       // averages, drive writes, wear plausibility vs writes & occupancy
+        VendorWear(snap, report);                          // curated drivedb + controller fingerprints + inverted 7:8 detection
+        SaveHistory(snap);                                 // persist only validated traffic and wear figures
         return snap;
     }
     // Vendor counter with an empirically measured unit; value N covers [N x unit, (N + 1) x unit) when the unit is coarse.
@@ -545,9 +622,13 @@ static partial class SsdCheck {
     // drive-specific drivedb entry are used (model_family present): the generic default names of 241/242 carry no knowledge.
     // Names can still be wrong (SK hynix SC311 "Total_Writes_GB" counts sectors), so the result is marked unverified and must
     // pass the interface-rate check in CheckRates.
+    static bool IsVerifiedDb(XElement report) {
+        return (Text(report, "model_family") ?? "").IndexOf("[SSDCheck verified]", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
     static BigInteger? NamedUnit(string name, BigInteger sector) {
         if (Regex.IsMatch(name, "(?i)nand|flash|tlc|slc|mlc|page|erase|error|retry|fail|rate|count_?$")) return null;
-        if (Regex.IsMatch(name, "(?i)32_?MiB")) return 33554432;
+        if (Regex.IsMatch(name, "(?i)32_?M[i]?B")) return 33554432;
+        if (Regex.IsMatch(name, "(?i)16_?M[i]?B")) return 16777216;
         if (Regex.IsMatch(name, "(?i)GiB")) return 1073741824;
         if (Regex.IsMatch(name, "(?i)MiB")) return 1048576;
         if (Regex.IsMatch(name, "(?i)(^|_)GB(_|$)")) return 1000000000;
@@ -556,18 +637,195 @@ static partial class SsdCheck {
     }
     static Amount NamedVendorAmount(XElement report, bool write, BigInteger sector) {
         if (Text(report, "model_family") == null) return null;
+        bool verified = IsVerifiedDb(report);
         foreach (var row in Items(At(report, "ata_smart_attributes", "table"))) {
             string name = Text(row, "name") ?? "";
-            if (!Regex.IsMatch(name, write ? "(?i)writ" : "(?i)read") || !Regex.IsMatch(name, "(?i)host|total|lifetime|lba")) continue;
+            if (!Regex.IsMatch(name, write ? "(?i)(writ|wts)" : "(?i)(read|rds)") || !Regex.IsMatch(name, "(?i)(host|hst|total|lifetime|lba)")) continue;
             var unit = NamedUnit(name, sector);
             var raw = Number(Regex.Match(Text(row, "raw", "string") ?? "", @"^\s*(\d+)").Groups[1].Value);
             if (!unit.HasValue || !raw.HasValue || raw.Value.IsZero) continue;
             var low = raw.Value * unit.Value;
-            return new Amount { Low = low, High = unit.Value > sector ? low + unit.Value - 1 : low, Units = raw.Value, UnitBytes = unit.Value, Vendor = true, Unverified = true,
+            return new Amount { Low = low, High = unit.Value > sector ? low + unit.Value - 1 : low, Units = raw.Value, UnitBytes = unit.Value, Vendor = true, Unverified = !verified, VerifiedDb = verified,
                 VendorId = Int(row, "id") ?? 0, VendorName = name,
-                Source = raw + " x " + unit + " B (vendor attribute " + Text(row, "id") + " " + name + "; unit taken from the drivedb name, not verified)" };
+                Source = raw + " x " + unit + " B (vendor attribute " + Text(row, "id") + " " + name + (verified ? "; verified in SSDCheck database)" : "; unit taken from the drivedb name, not verified)") };
         }
         return null;
+    }
+    // ---------- controller / vendor SMART profile recognition (for SSDs not in drivedb.h) ----------
+    sealed class ControllerProfile {
+        public string Name;
+        public BigInteger? TrafficUnit;
+        public int WriteId = 241, ReadId = 242;
+        public int? AvgEraseId, MaxEraseId, MinEraseId, RatedEraseId, RemainingCyclesId;
+        public int? RawRemainingId, RawUsedId, NormRemainingId;
+        public bool AllowRawWhenNorm100, NormOffset100;
+    }
+    static XElement AttrById(XElement report, int id) {
+        string key = id.ToString(CultureInfo.InvariantCulture);
+        return Items(At(report, "ata_smart_attributes", "table")).FirstOrDefault(row => Text(row, "id") == key);
+    }
+    static bool HasIds(XElement report, params int[] ids) { return ids.All(id => AttrById(report, id) != null); }
+    static ControllerProfile DetectProfile(Snapshot snap, XElement report) {
+        if (!snap.IsAta || snap.IsRotational) return null;
+        string model = snap.Model ?? Text(report, "model_name") ?? "";
+        string fw = snap.Firmware ?? Text(report, "firmware_version") ?? "";
+        // 1) Paired P/E OEM signature (LiteOn / SSSTC / SanDisk HP OEM): 173 (avg erase) + 201 (remaining cycles), both same VALUE
+        var r173 = AttrById(report, 173); var r201 = AttrById(report, 201);
+        if (r173 != null && r201 != null) {
+            var v173 = Int(r173, "value"); var v201 = Int(r201, "value");
+            var raw173 = RawLead(r173); var raw201 = RawLead(r201);
+            if (v173.HasValue && v201.HasValue && v173.Value == v201.Value && v201.Value >= 1 && v201.Value <= 100 && raw173.HasValue && raw201.HasValue && raw173.Value + raw201.Value >= 500) {
+                var total = raw173.Value + raw201.Value;
+                var calcRem = (raw201.Value * 100 + total / 2) / total;
+                if (BigInteger.Abs(calcRem - v201.Value) <= 2) {
+                    BigInteger? unit = Regex.IsMatch(model, "(?i)(LITEON CV8.*-HP|SanDisk.*1006)") ? (BigInteger?)16777216L : null;
+                    return new ControllerProfile { Name = "LiteOn / HP OEM (173/201)", AvgEraseId = 173, RemainingCyclesId = 201, NormRemainingId = 201, TrafficUnit = unit };
+                }
+            }
+        }
+        // 2) Silicon Motion / Yeestor (SM2246/2256/2258/2259/YS908x): {165,166,167,169} + >=2 of {160,161,163,164,245} and min <= avg <= max
+        if (HasIds(report, 165, 166, 167, 169)) {
+            int extras = new[] { 160, 161, 163, 164, 245 }.Count(id => AttrById(report, id) != null);
+            var min = RawLead(AttrById(report, 166)); var avg = RawLead(AttrById(report, 167)); var max = RawLead(AttrById(report, 165));
+            if (extras >= 2 && min.HasValue && avg.HasValue && max.HasValue && min.Value <= avg.Value && avg.Value <= max.Value) {
+                var r168 = RawLead(AttrById(report, 168));
+                int? rated = r168.HasValue && r168.Value >= 500 && r168.Value <= 100000 && r168.Value >= max.Value ? (int?)168 : null;
+                return new ControllerProfile { Name = "Silicon Motion / SMI", MaxEraseId = 165, MinEraseId = 166, AvgEraseId = 167, RatedEraseId = rated, RawRemainingId = 169, NormRemainingId = 169, TrafficUnit = 33554432L };
+            }
+        }
+        // 3) Phison SATA (S10/S11/S12/S13): distinctive {168, 170, 173, 218, 231, 241}
+        if (HasIds(report, 168, 170, 173, 218, 231, 241)) {
+            long unit = fw.StartsWith("S9", StringComparison.OrdinalIgnoreCase) ? 1048576L : 1073741824L;
+            return new ControllerProfile { Name = "Phison SATA", NormRemainingId = 231, AllowRawWhenNorm100 = true, TrafficUnit = unit };
+        }
+        // 4) Maxio / Maxiotek (MAS0902/1102): {206,207,208,231} + >=1 of {167,168,169,233,234} and min <= avg <= max
+        if (HasIds(report, 206, 207, 208, 231)) {
+            int extras = new[] { 167, 168, 169, 233, 234 }.Count(id => AttrById(report, id) != null);
+            var min = RawLead(AttrById(report, 206)); var max = RawLead(AttrById(report, 207)); var avg = RawLead(AttrById(report, 208));
+            if (extras >= 1 && min.HasValue && avg.HasValue && max.HasValue && min.Value <= avg.Value && avg.Value <= max.Value)
+                return new ControllerProfile { Name = "Maxio / Maxiotek", MinEraseId = 206, MaxEraseId = 207, AvgEraseId = 208, NormRemainingId = 231, AllowRawWhenNorm100 = true };
+        }
+        // 5) Realtek SATA (RTS5732/5733/5735): {161,162,163,164,166,167} + (169 or 231)
+        if (HasIds(report, 161, 162, 163, 164, 166, 167) && (AttrById(report, 169) != null || AttrById(report, 231) != null))
+            return new ControllerProfile { Name = "Realtek SATA", NormRemainingId = AttrById(report, 169) != null ? 169 : 231, AllowRawWhenNorm100 = true, TrafficUnit = 1073741824L };
+        // 6) Micron / Crucial SATA: {173, 202} + >=1 of {171,172,174,246,247,248} and VALUE + RAW == 100 on 202
+        var r202 = AttrById(report, 202);
+        if (r173 != null && r202 != null && new[] { 171, 172, 174, 246, 247, 248 }.Any(id => AttrById(report, id) != null)) {
+            var v202 = Int(r202, "value"); var raw202 = RawLead(r202);
+            if (v202.HasValue && raw202.HasValue && raw202.Value <= 100 && v202.Value >= 0 && v202.Value <= 100 && v202.Value + raw202.Value == 100)
+                return new ControllerProfile { Name = "Micron / Crucial", AvgEraseId = 173, RawUsedId = 202, WriteId = AttrById(report, 246) != null ? 246 : 241, TrafficUnit = AttrById(report, 246) != null ? (BigInteger?)512L : null };
+        }
+        // 7) Model-confirmed major brands (when unlisted in drivedb.h)
+        if (Regex.IsMatch(model, "(?i)(KIOXIA|TOSHIBA)") && r173 != null) {
+            long unit = Regex.IsMatch(model, "(?i)(KIOXIA|THNSN[CJK]|KSG60|TL100|TR[12])") ? 33554432L : 1073741824L;
+            return new ControllerProfile { Name = "Kioxia / Toshiba", AvgEraseId = 173, NormRemainingId = 173, NormOffset100 = true, TrafficUnit = unit };
+        }
+        if (Regex.IsMatch(model, "(?i)(Samsung SSD|\\bMZ-?[78]|\\b[PCS]M8[789])") && AttrById(report, 177) != null)
+            return new ControllerProfile { Name = "Samsung SATA", AvgEraseId = 177, NormRemainingId = 177, TrafficUnit = 512L };
+        if (Regex.IsMatch(model, "(?i)^(INTEL|SOLIDIGM)\\b") && AttrById(report, 233) != null)
+            return new ControllerProfile { Name = "Intel / Solidigm", NormRemainingId = 233, WriteId = AttrById(report, 241) != null ? 241 : 225, TrafficUnit = 33554432L };
+        if (Regex.IsMatch(model, "(?i)KINGSTON") && (AttrById(report, 231) != null || AttrById(report, 169) != null)) {
+            bool kc600 = model.IndexOf("KC600", StringComparison.OrdinalIgnoreCase) >= 0 && AttrById(report, 169) != null;
+            return new ControllerProfile { Name = "Kingston SATA", NormRemainingId = kc600 ? 169 : 231, AllowRawWhenNorm100 = true, TrafficUnit = kc600 ? 33554432L : 1073741824L };
+        }
+        if (Regex.IsMatch(model, "(?i)(SK hynix|^HFS|^SHG)")) {
+            int? lifeId = AttrById(report, 201) != null ? (int?)201 : AttrById(report, 231) != null ? (int?)231 : AttrById(report, 233) != null ? (int?)233 : null;
+            if (lifeId.HasValue) return new ControllerProfile { Name = "SK hynix SATA", NormRemainingId = lifeId, AllowRawWhenNorm100 = true };
+        }
+        return null;
+    }
+    static BigInteger OccupiedBytes(Snapshot snap) {
+        return snap.Volumes.Aggregate(BigInteger.Zero, (sum, v) => sum + (v.Total - v.Free));
+    }
+    static readonly BigInteger MinOccupiedCheck = new BigInteger(4294967296L);   // 4 GiB
+    static bool PlausibleAgainstOccupancy(Amount written, BigInteger occupied) {
+        return written == null || occupied < MinOccupiedCheck || written.High * 4 >= occupied;
+    }
+    static bool CloseCounts(BigInteger a, BigInteger b) {
+        return BigInteger.Abs(a - b) * 20 <= BigInteger.Max(BigInteger.Max(a, b), 20);
+    }
+    static Amount ProfileAmount(XElement report, int id, BigInteger unit, string profileName) {
+        var row = AttrById(report, id);
+        var raw = RawLead(row);
+        if (!raw.HasValue || raw.Value.IsZero) return null;
+        var low = raw.Value * unit;
+        return new Amount { Low = low, High = unit > 512L ? low + unit - 1 : low, Units = raw.Value, UnitBytes = unit, Vendor = true, Unverified = true,
+            VendorId = id, VendorName = (Text(row, "name") ?? ("attribute " + id)) + " (" + profileName + ")",
+            Source = raw + " x " + unit + " B (attribute " + id + "; inferred from " + profileName + " controller profile, not verified)" };
+    }
+    // Validate ATA traffic counters: reconstruct 32-bit Device Statistics wraps, catch firmware that puts coarse units
+    // directly into Device Statistics 1:24/1:40 (smaller than filesystem usage or contradicting a verified unit), and apply
+    // prioritized vendor/profile fallbacks.
+    static void ValidateTraffic(Snapshot snap, XElement report, BigInteger logical) {
+        if (!snap.IsAta) { CheckRates(snap); return; }
+        var occupied = OccupiedBytes(snap);
+        DateTime calWhen; bool calMeasured;
+        var calUnit = StoredVendorUnit(snap, out calWhen, out calMeasured);
+        var namedWrite = NamedVendorAmount(report, true, logical);
+        var namedRead = NamedVendorAmount(report, false, logical);
+        var profile = Text(report, "model_family") == null ? DetectProfile(snap, report) : null;
+        if (profile != null && snap.DetectedProfile == null) snap.DetectedProfile = profile.Name;
+
+        // 1) Check 32-bit wrap reconstruction via modular congruence first (before occupancy check, since a wrapped counter can be small).
+        var cong = InferVendorUnit(snap, report);
+        bool wrapped = cong != null && cong.Both && (cong.Wraps[0].Sign > 0 || cong.Wraps[1].Sign > 0);
+        if (wrapped) {
+            VendorCrossCheck(snap, report, cong, occupied);
+        } else if (snap.Written != null && !snap.Written.Vendor) {
+            // 2) Detect Device Statistics 1:24 firmware unit bug (e.g. LiteOn CV8 puts 16 MiB raw count into Logical Sectors Written).
+            bool belowOccupancy = !PlausibleAgainstOccupancy(snap.Written, occupied);
+            bool conflictsVerified = namedWrite != null && namedWrite.VerifiedDb && namedWrite.UnitBytes > logical && CloseCounts(namedWrite.Units, snap.Written.Units);
+            var raw241 = VendorValue(report, 241);
+            bool conflictsMeasured = calMeasured && calUnit.HasValue && calUnit.Value > logical && raw241.HasValue && CloseCounts(raw241.Value, snap.Written.Units);
+            if (belowOccupancy || conflictsVerified || conflictsMeasured) {
+                string reasonVi = belowOccupancy
+                    ? "Bộ đếm chuẩn ATA Device Statistics (1:24) chỉ báo " + ViMetric(snap.Written.High, 9) + " trong khi các phân vùng trên ổ đang chứa " + ViMetric(occupied, 9) + " — firmware ghi sai đơn vị (không phải sector " + logical + " B)."
+                    : "Bộ đếm chuẩn ATA Device Statistics (1:24) đang báo cùng số thô với thuộc tính 241 (" + Vi(snap.Written.Units) + ") thay vì nhân ra sector " + logical + " B — firmware ghi sai đơn vị.";
+                string reasonEn = belowOccupancy
+                    ? "ATA Device Statistics (1:24) reports only " + Metric(snap.Written.High, 9) + " while mounted volumes hold " + Metric(occupied, 9) + " — firmware uses the wrong unit."
+                    : "ATA Device Statistics (1:24) copies the coarse vendor counter (" + snap.Written.Units + ") instead of logical sectors — firmware uses the wrong unit.";
+                snap.StdTrafficIssue = reasonVi; snap.StdTrafficIssueEn = reasonEn;
+                if (snap.Assessment != null) snap.Assessment.Notes.Add(new Reason { Vi = reasonVi, En = reasonEn });
+                var raw242 = VendorValue(report, 242);
+                if (snap.Read != null && !snap.Read.Vendor && (raw242.HasValue && CloseCounts(raw242.Value, snap.Read.Units) || !PlausibleAgainstOccupancy(snap.Read, occupied)))
+                    snap.Read = null;
+                snap.Written = null;
+            } else {
+                VendorCrossCheck(snap, report, cong, occupied);
+            }
+        } else {
+            VendorCrossCheck(snap, report, cong, occupied);
+        }
+
+        // 3) Fill missing Read / Written from prioritized sources:
+        //    (a) empirically measured calibration.tsv, (b) [SSDCheck verified] drivedb, (c) drivedb.h, (d) legacy calibration.tsv, (e) controller profile.
+        if (snap.Written == null || snap.Read == null) {
+            if (calMeasured && calUnit.HasValue) {
+                var w = VendorAmount(VendorValue(report, 241), calUnit.Value, "241", calWhen);
+                var r = VendorAmount(VendorValue(report, 242), calUnit.Value, "242", calWhen);
+                if (snap.Written == null && PlausibleAgainstOccupancy(w, occupied)) snap.Written = w;
+                if (snap.Read == null && r != null) snap.Read = r;
+            }
+            if (snap.Written == null && namedWrite != null && namedWrite.VerifiedDb && PlausibleAgainstOccupancy(namedWrite, occupied)) snap.Written = namedWrite;
+            if (snap.Read == null && namedRead != null && namedRead.VerifiedDb) snap.Read = namedRead;
+            if (snap.Written == null && namedWrite != null && !namedWrite.VerifiedDb && PlausibleAgainstOccupancy(namedWrite, occupied)) snap.Written = namedWrite;
+            if (snap.Read == null && namedRead != null && !namedRead.VerifiedDb) snap.Read = namedRead;
+            if (!calMeasured && calUnit.HasValue && (snap.Written == null || snap.Read == null)) {
+                var w = VendorAmount(VendorValue(report, 241), calUnit.Value, "241", calWhen);
+                var r = VendorAmount(VendorValue(report, 242), calUnit.Value, "242", calWhen);
+                if (PlausibleAgainstOccupancy(w, occupied)) {
+                    if (snap.Written == null) snap.Written = w;
+                    if (snap.Read == null && r != null) snap.Read = r;
+                }
+            }
+            if (profile != null && profile.TrafficUnit.HasValue && (snap.Written == null || snap.Read == null)) {
+                var w = ProfileAmount(report, profile.WriteId, profile.TrafficUnit.Value, profile.Name);
+                var r = ProfileAmount(report, profile.ReadId, profile.TrafficUnit.Value, profile.Name);
+                if (snap.Written == null && PlausibleAgainstOccupancy(w, occupied)) snap.Written = w;
+                if (snap.Read == null && r != null) snap.Read = r;
+            }
+        }
+        CheckRates(snap);
     }
     static Amount ScsiAmount(XElement report, string page) {
         var text = Text(report, "scsi_error_counter_log", page, "gigabytes_processed");
@@ -630,12 +888,11 @@ static partial class SsdCheck {
         }
         return found.Count == 1 ? found[0] : null;   // ambiguous -> no conclusion
     }
-    static void VendorCrossCheck(Snapshot snap, XElement report) {
+    static void VendorCrossCheck(Snapshot snap, XElement report, Congruence c, BigInteger occupied) {
         if (!snap.IsAta) return;
         var ids = new[] { 241, 242 };
         var vi = new[] { "Ghi theo thuộc tính 241 (hãng)", "Đọc theo thuộc tính 242 (hãng)" };
         var en = new[] { "Vendor attribute 241 bytes", "Vendor attribute 242 bytes" };
-        var c = InferVendorUnit(snap, report);
         if (c != null) {
             snap.VendorUnit = c.Unit;
             bool wrapped = c.Both && (c.Wraps[0].Sign > 0 || c.Wraps[1].Sign > 0);
@@ -667,16 +924,16 @@ static partial class SsdCheck {
                 snap.Counters.Add(new Counter { Vi = vi[i], En = en[i], Value = vendorBytes, EnText = vendorBytes + " B (" + c.Vendor[i] + " x " + c.Unit + " B; wraps " + c.Wraps[i] + ", residual " + c.Residual[i] + " B)",
                     Text = ViMetric(vendorBytes, 9), Note = note });
             }
-            if (wrapped) snap.Assessment.Notes.Add(new Reason { Vi = "Bộ đếm lưu lượng chuẩn của ổ chỉ lưu 32 bit và đã quay vòng về 0; tổng đọc/ghi đã được khôi phục và xác minh bằng thuộc tính 241/242 (đồng dư 2³²).",
+            if (wrapped && snap.Assessment != null) snap.Assessment.Notes.Add(new Reason { Vi = "Bộ đếm lưu lượng chuẩn của ổ chỉ lưu 32 bit và đã quay vòng về 0; tổng đọc/ghi đã được khôi phục và xác minh bằng thuộc tính 241/242 (đồng dư 2³²).",
                 En = "Standard traffic counters are 32-bit and wrapped; totals reconstructed and verified with attributes 241/242 (mod 2^32 congruence)." });
-            DateTime stored; var known = StoredVendorUnit(snap, out stored);
-            if (c.Both && (!known.HasValue || known.Value != c.Unit)) {
-                try { StoreVendorUnit(new Calibration { VendorUnit = c.Unit, Key = CalibrationKey(snap), Time = DateTime.Now }); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            DateTime stored; bool wasMeasured; var known = StoredVendorUnit(snap, out stored, out wasMeasured);
+            if (c.Both && !wasMeasured && snap.StdTrafficIssue == null && PlausibleAgainstOccupancy(snap.Written, occupied) && (!known.HasValue || known.Value != c.Unit)) {
+                try { StoreVendorUnit(new Calibration { VendorUnit = c.Unit, Key = CalibrationKey(snap), Time = DateTime.Now }, false); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
             return;
         }
-        DateTime when; var unitStored = StoredVendorUnit(snap, out when);
-        if (!unitStored.HasValue) return;
+        DateTime when; bool measured; var unitStored = StoredVendorUnit(snap, out when, out measured);
+        if (!unitStored.HasValue || !measured) return;
         for (int i = 0; i < 2; i++) {
             var std = i == 0 ? snap.Written : snap.Read;
             var raw = VendorValue(report, ids[i]);
@@ -694,33 +951,51 @@ static partial class SsdCheck {
     static string HistoryFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SSDCheck", "history.tsv"); } }
     static string Cell(BigInteger? value) { return value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : ""; }
     static BigInteger? CellAt(string[] cells, int index) { return cells.Length > index ? Number(cells[index]) : null; }
-    static void History(Snapshot snap) {
+    static bool HistoryDeltaPlausible(BigInteger writtenDelta, BigInteger hoursDelta, double wallSeconds, BigInteger maxRate) {
+        if (writtenDelta.Sign < 0 || hoursDelta.Sign < 0) return false;
+        double seconds = Math.Max((double)(hoursDelta + 1) * 3600.0, Math.Max(60.0, wallSeconds) + 3600.0);
+        BigInteger limit = new BigInteger(Math.Min(seconds, 1e15)) * maxRate;
+        return writtenDelta <= limit;
+    }
+    static void LoadHistory(Snapshot snap) {
         if (snap.Serial == null || snap.Written == null || snap.Written.Unverified || !snap.Hours.HasValue) return;
         var key = CalibrationKey(snap);
         var readLow = snap.Read == null || snap.Read.Unverified ? (BigInteger?)null : snap.Read.Low;
         lock (HistoryLock) {
             try {
-                var lines = File.Exists(HistoryFile) ? File.ReadAllLines(HistoryFile, Encoding.UTF8).ToList() : new List<string>();
+                if (!File.Exists(HistoryFile)) return;
+                var lines = File.ReadAllLines(HistoryFile, Encoding.UTF8);
                 var first = lines.Select(l => l.Split('\t')).FirstOrDefault(c => c.Length >= 6 && c[0] == "F" && c[1] == key);
                 var last = lines.Select(l => l.Split('\t')).LastOrDefault(c => c.Length >= 6 && c[0] == "L" && c[1] == key);
+                if (first == null) return;
                 BigInteger? maxUsed = null;
-                foreach (var v in new[] { first == null ? null : CellAt(first, 5), last == null ? null : CellAt(last, 5), last == null ? null : CellAt(last, 6) })
+                foreach (var v in new[] { CellAt(first, 5), last == null ? null : CellAt(last, 5), last == null ? null : CellAt(last, 6) })
                     if (v.HasValue && (!maxUsed.HasValue || v.Value > maxUsed.Value)) maxUsed = v;
-                if (first != null) {
-                    DateTime when; BigInteger? hours = CellAt(first, 3), written = CellAt(first, 4), read = CellAt(first, 7);
-                    // a counter that went backwards means a different device state (reset, firmware change): start over
-                    if (DateTime.TryParse(first[2], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out when) && hours.HasValue && written.HasValue
-                        && hours.Value <= snap.Hours.Value && written.Value <= snap.Written.Low && (!read.HasValue || !readLow.HasValue || read.Value <= readLow.Value)) {
-                        snap.Since = when; snap.SinceHours = hours; snap.SinceWritten = written; snap.SinceUsed = CellAt(first, 5); snap.MaxUsed = maxUsed;
-                        snap.SinceRead = read;
-                        DateTime seen;
-                        if (last != null && DateTime.TryParse(last[2], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out seen)) snap.LastSeen = seen;
-                    } else { first = null; maxUsed = null; }
+                DateTime when; BigInteger? hours = CellAt(first, 3), written = CellAt(first, 4), read = CellAt(first, 7);
+                if (DateTime.TryParse(first[2], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out when) && hours.HasValue && written.HasValue
+                    && hours.Value <= snap.Hours.Value && written.Value <= snap.Written.Low && (!read.HasValue || !readLow.HasValue || read.Value <= readLow.Value)
+                    && HistoryDeltaPlausible(snap.Written.Low - written.Value, snap.Hours.Value - hours.Value, (DateTime.Now - when).TotalSeconds, MaxRate(snap))) {
+                    snap.Since = when; snap.SinceHours = hours; snap.SinceWritten = written; snap.SinceUsed = CellAt(first, 5); snap.MaxUsed = maxUsed;
+                    snap.SinceRead = read;
+                    DateTime seen;
+                    if (last != null && DateTime.TryParse(last[2], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out seen)) snap.LastSeen = seen;
                 }
-                var stamp = string.Join("\t", key, DateTime.Now.ToString("o", CultureInfo.InvariantCulture), Cell(snap.Hours), Cell(snap.Written.Low), Cell(snap.Used));
-                lines.RemoveAll(l => { var c = l.Split('\t'); return c.Length < 2 || (c[1] == key && (first == null || c[0] == "L")); });
-                if (first == null) lines.Add("F\t" + stamp + "\t\t" + Cell(readLow));
-                var highest = !snap.Used.HasValue ? maxUsed : !maxUsed.HasValue ? snap.Used : BigInteger.Max(maxUsed.Value, snap.Used.Value);
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+    static void SaveHistory(Snapshot snap) {
+        if (snap.Serial == null || snap.Written == null || snap.Written.Unverified || !snap.Hours.HasValue) return;
+        var key = CalibrationKey(snap);
+        var readLow = snap.Read == null || snap.Read.Unverified ? (BigInteger?)null : snap.Read.Low;
+        var effectiveUsed = snap.Used.HasValue && snap.WearIssue == null ? snap.Used : snap.VendorUsed;
+        lock (HistoryLock) {
+            try {
+                var lines = File.Exists(HistoryFile) ? File.ReadAllLines(HistoryFile, Encoding.UTF8).ToList() : new List<string>();
+                bool keepFirst = snap.Since.HasValue;
+                var stamp = string.Join("\t", key, DateTime.Now.ToString("o", CultureInfo.InvariantCulture), Cell(snap.Hours), Cell(snap.Written.Low), Cell(effectiveUsed));
+                lines.RemoveAll(l => { var c = l.Split('\t'); return c.Length < 2 || (c[1] == key && (!keepFirst || c[0] == "L")); });
+                if (!keepFirst) lines.Add("F\t" + stamp + "\t\t" + Cell(readLow));
+                var highest = !effectiveUsed.HasValue ? snap.MaxUsed : !snap.MaxUsed.HasValue ? effectiveUsed : BigInteger.Max(snap.MaxUsed.Value, effectiveUsed.Value);
                 lines.Add("L\t" + stamp + "\t" + Cell(highest) + "\t" + Cell(readLow));
                 Directory.CreateDirectory(Path.GetDirectoryName(HistoryFile));
                 File.WriteAllLines(HistoryFile, lines, Encoding.UTF8);
@@ -845,14 +1120,14 @@ static partial class SsdCheck {
     // 1 = explicit percentage, or average erase count / rated erase count; 2 = explicit normalized life names;
     // 3 = smartctl default names (177 Wear_Leveling_Count, 233 Media_Wearout_Indicator) whose normalized value most vendors,
     // and smartctl itself, use as remaining life. Every candidate must also respect the physical bound of Usage().
-    static readonly string[] RawRemainingNames = { "Remaining_Lifetime_Perc", "Lifetime_Remaining%", "DriveLife_Remaining%", "Drive_Life_Remaining%", "Percent_Life_Remaining", "SSD_Life_Left_Perc" };
-    static readonly string[] RawUsedNames = { "Percent_Lifetime_Used", "Perc_Rated_Life_Used", "Drive_Life_Used%", "DriveLife_Used%" };
+    static readonly string[] RawRemainingNames = { "Remaining_Lifetime_Perc", "Lifetime_Remaining%", "DriveLife_Remaining%", "Drive_Life_Remaining%", "Percent_Life_Remaining", "SSD_Life_Left_Perc", "Life_Remaining_Percent", "Remaining_Life", "PCT_Life_Remaining", "SSD_Remaining_Life_Perc", "Lifetime_Left" };
+    static readonly string[] RawUsedNames = { "Percent_Lifetime_Used", "Perc_Rated_Life_Used", "Drive_Life_Used%", "DriveLife_Used%", "End_of_Life" };
     static readonly string[] NormalizedLifeNames = { "Percent_Lifetime_Remain", "Perc_Rated_Life_Remain", "SSD_Life_Left" };
     static readonly string[] DefaultLifeNames = { "Wear_Leveling_Count", "Media_Wearout_Indicator" };
-    static readonly string[] AverageEraseNames = { "Average_Erase_Count", "Ave_Block-Erase_Count", "Average_Block-Erase_Ct", "Average_PE_Cycles_TLC", "Average_PE_Count" };
-    static readonly string[] MaxEraseNames = { "Max_Erase_Count", "Maximum_Erase_Count", "Maximum_PE_Cycles_TLC" };
-    static readonly string[] MinEraseNames = { "Min_Erase_Count", "Minimum_PE_Cycles_TLC" };
-    static readonly string[] RatedEraseNames = { "Max_Erase_Count_of_Spec", "Max_Rated_PE_Count", "Rated_Erase_Count" };
+    static readonly string[] AverageEraseNames = { "Average_Erase_Count", "Ave_Block-Erase_Count", "Average_Block-Erase_Ct", "Average_PE_Cycles_TLC", "Average_PE_Count", "Average_PE_Cycles", "Avg_Write/Erase_Count", "Avg_Program/Erase_Ct", "Avg_Erase_Cnt" };
+    static readonly string[] MaxEraseNames = { "Max_Erase_Count", "Maximum_Erase_Count", "Maximum_PE_Cycles_TLC", "Maximum_Erase_Cycle", "Max_Erase_Cnt" };
+    static readonly string[] MinEraseNames = { "Min_Erase_Count", "Minimum_Erase_Count", "Minimum_PE_Cycles_TLC", "Min_PE_Cycles", "Min_Erase_Cnt", "Mininum_Erase_Count" };
+    static readonly string[] RatedEraseNames = { "Max_Erase_Count_of_Spec", "Max_Rated_PE_Count", "Rated_Erase_Count", "Max_PE_Count_Spec" };
     static XElement NamedRow(XElement report, string[] names) {
         return Items(At(report, "ata_smart_attributes", "table")).FirstOrDefault(row => names.Contains(Text(row, "name")));
     }
@@ -870,42 +1145,124 @@ static partial class SsdCheck {
     }
     sealed class WearCandidate { public int Rank; public BigInteger Used; public string Vi, En; }
     static void VendorWear(Snapshot snap, XElement report) {
-        if (!snap.IsAta || snap.IsRotational || Text(report, "model_family") == null) return;
-        XElement avgRow = NamedRow(report, AverageEraseNames), maxRow = NamedRow(report, MaxEraseNames), minRow = NamedRow(report, MinEraseNames), ratedRow = NamedRow(report, RatedEraseNames);
+        if (!snap.IsAta || snap.IsRotational) return;
+        bool hasDb = Text(report, "model_family") != null;
+        var profile = hasDb ? null : DetectProfile(snap, report);
+        if (!hasDb && profile == null) return;
+        if (profile != null && snap.DetectedProfile == null) snap.DetectedProfile = profile.Name;
+
+        XElement avgRow = hasDb ? NamedRow(report, AverageEraseNames) : (profile.AvgEraseId.HasValue ? AttrById(report, profile.AvgEraseId.Value) : null);
+        XElement maxRow = hasDb ? NamedRow(report, MaxEraseNames) : (profile.MaxEraseId.HasValue ? AttrById(report, profile.MaxEraseId.Value) : null);
+        XElement minRow = hasDb ? NamedRow(report, MinEraseNames) : (profile.MinEraseId.HasValue ? AttrById(report, profile.MinEraseId.Value) : null);
+        XElement ratedRow = hasDb ? NamedRow(report, RatedEraseNames) : (profile.RatedEraseId.HasValue ? AttrById(report, profile.RatedEraseId.Value) : null);
         snap.AvgErase = RawLead(avgRow); snap.MaxErase = RawLead(maxRow); snap.MinErase = RawLead(minRow); snap.RatedErase = RawLead(ratedRow);
         if (snap.RatedErase.HasValue && snap.RatedErase.Value.IsZero) snap.RatedErase = null;   // 0 = not reported
+
+        // Paired P/E cycles (e.g. LiteOn CV8-CE256-HP / HP OEM: 173 avg erase = 325, 201 remaining cycles = 1675 -> 2000 rated).
+        XElement remCyclesRow = null; BigInteger? remCycles = null;
+        if (snap.AvgErase.HasValue && !snap.RatedErase.HasValue) {
+            var cand201 = profile != null && profile.RemainingCyclesId.HasValue ? AttrById(report, profile.RemainingCyclesId.Value) : AttrById(report, 201);
+            var raw201 = RawLead(cand201); var val201 = cand201 == null ? null : Int(cand201, "value");
+            if (raw201.HasValue && raw201.Value > 100 && val201.HasValue && val201.Value >= 1 && val201.Value <= 100) {
+                var total = snap.AvgErase.Value + raw201.Value;
+                var calcRem = (raw201.Value * 100 + total / 2) / total;
+                if (total >= 500 && BigInteger.Abs(calcRem - val201.Value) <= 2) {
+                    snap.RatedErase = total; remCyclesRow = cand201; remCycles = raw201;
+                }
+            }
+        }
+
         if (snap.AvgErase.HasValue) {
             var parts = new List<string> { "trung bình " + Vi(snap.AvgErase.Value) };
             if (snap.MaxErase.HasValue) parts.Add("cao nhất " + Vi(snap.MaxErase.Value));
             if (snap.MinErase.HasValue) parts.Add("thấp nhất " + Vi(snap.MinErase.Value));
+            if (remCycles.HasValue) parts.Add("còn lại " + Vi(remCycles.Value));
             if (snap.RatedErase.HasValue) parts.Add("định mức " + Vi(snap.RatedErase.Value));
+            string avgLabel = avgRow != null ? Label(avgRow) : "173";
             snap.Counters.Add(new Counter { Vi = "Số lần xóa NAND mỗi khối", En = "NAND erase count per block", Value = snap.AvgErase, Text = string.Join(" · ", parts) + " lần",
-                EnText = "average " + snap.AvgErase + (snap.MaxErase.HasValue ? ", max " + snap.MaxErase : "") + (snap.MinErase.HasValue ? ", min " + snap.MinErase : "") + (snap.RatedErase.HasValue ? ", rated " + snap.RatedErase : "") + " (attribute " + Label(avgRow) + ")",
-                Note = "Thuộc tính " + Label(avgRow) + ". Mỗi lần xóa là một chu kỳ ghi lại khối NAND; NAND TLC thường chịu khoảng 3.000, QLC khoảng 1.000 chu kỳ" });
+                EnText = "average " + snap.AvgErase + (snap.MaxErase.HasValue ? ", max " + snap.MaxErase : "") + (snap.MinErase.HasValue ? ", min " + snap.MinErase : "") + (snap.RatedErase.HasValue ? ", rated " + snap.RatedErase : "") + " (attribute " + avgLabel + ")",
+                Note = "Thuộc tính " + avgLabel + (profile != null ? " (nhận diện " + profile.Name + ")" : "") + ". Mỗi lần xóa là một chu kỳ ghi lại khối NAND; NAND TLC thường chịu khoảng 2.000–3.000, QLC khoảng 1.000 chu kỳ" });
         }
+
         var list = new List<WearCandidate>();
-        if (snap.AvgErase.HasValue && snap.RatedErase.HasValue)
+        if (snap.AvgErase.HasValue && snap.RatedErase.HasValue) {
+            string pairLabel = ratedRow != null ? Label(avgRow) + ", " + Label(ratedRow) : Label(avgRow) + ", " + Label(remCyclesRow);
             list.Add(new WearCandidate { Rank = 1, Used = snap.AvgErase.Value * 100 / snap.RatedErase.Value,
-                Vi = "số lần xóa trung bình " + Vi(snap.AvgErase.Value) + " / định mức " + Vi(snap.RatedErase.Value) + " chu kỳ (thuộc tính " + Label(avgRow) + ", " + Label(ratedRow) + ")",
-                En = "average erase count " + snap.AvgErase + " / rated " + snap.RatedErase + " (attributes " + Label(avgRow) + ", " + Label(ratedRow) + ")" });
-        var row = NamedRow(report, RawRemainingNames); var raw = RawLead(row);
-        if (raw.HasValue && raw.Value <= 100)
-            list.Add(new WearCandidate { Rank = 1, Used = 100 - raw.Value, Vi = "thuộc tính " + Label(row) + " = " + raw + "% còn lại", En = "attribute " + Label(row) + " = " + raw + "% remaining" });
-        row = NamedRow(report, RawUsedNames); raw = RawLead(row);
-        if (raw.HasValue && raw.Value <= 255)
-            list.Add(new WearCandidate { Rank = 1, Used = raw.Value, Vi = "thuộc tính " + Label(row) + " = " + raw + "% đã dùng", En = "attribute " + Label(row) + " = " + raw + "% used" });
-        foreach (var names in new[] { NormalizedLifeNames, DefaultLifeNames }) {
-            row = NamedRow(report, names); var value = row == null ? null : Int(row, "value");
-            if (value.HasValue && value.Value >= 1 && value.Value <= 100)
-                list.Add(new WearCandidate { Rank = names == NormalizedLifeNames ? 2 : 3, Used = 100 - value.Value,
-                    Vi = "giá trị chuẩn hóa của thuộc tính " + Label(row) + " = " + value + (names == DefaultLifeNames ? " (tên mặc định, độ tin cậy thấp)" : ""),
-                    En = "normalized value of attribute " + Label(row) + " = " + value });
+                Vi = "số lần xóa trung bình " + Vi(snap.AvgErase.Value) + " / định mức " + Vi(snap.RatedErase.Value) + " chu kỳ (thuộc tính " + pairLabel + ")",
+                En = "average erase count " + snap.AvgErase + " / rated " + snap.RatedErase + " (attributes " + pairLabel + ")" });
+        }
+        if (hasDb) {
+            var row = NamedRow(report, RawRemainingNames); var raw = RawLead(row);
+            if (raw.HasValue && raw.Value <= 100)
+                list.Add(new WearCandidate { Rank = 1, Used = 100 - raw.Value, Vi = "thuộc tính " + Label(row) + " = " + raw + "% còn lại", En = "attribute " + Label(row) + " = " + raw + "% remaining" });
+            else if (row != null) {
+                var val = Int(row, "value");
+                if (val.HasValue && val.Value >= 1 && val.Value <= 100)
+                    list.Add(new WearCandidate { Rank = 2, Used = 100 - val.Value, Vi = "giá trị chuẩn hóa của thuộc tính " + Label(row) + " = " + val, En = "normalized value of attribute " + Label(row) + " = " + val });
+            }
+            row = NamedRow(report, RawUsedNames); raw = RawLead(row);
+            if (raw.HasValue && raw.Value <= 255)
+                list.Add(new WearCandidate { Rank = 1, Used = raw.Value, Vi = "thuộc tính " + Label(row) + " = " + raw + "% đã dùng", En = "attribute " + Label(row) + " = " + raw + "% used" });
+            foreach (var names in new[] { NormalizedLifeNames, DefaultLifeNames }) {
+                row = NamedRow(report, names); var value = row == null ? null : Int(row, "value"); var rVal = RawLead(row);
+                if (names == NormalizedLifeNames && value.HasValue && value.Value == 100 && rVal.HasValue && rVal.Value >= 1 && rVal.Value <= 99 && Text(row, "name") == "SSD_Life_Left") {
+                    list.Add(new WearCandidate { Rank = 2, Used = 100 - rVal.Value, Vi = "thuộc tính " + Label(row) + " (giá trị thô) = " + rVal + "% còn lại", En = "attribute " + Label(row) + " raw = " + rVal + "% remaining" });
+                } else if (value.HasValue && value.Value >= 1 && value.Value <= 100) {
+                    list.Add(new WearCandidate { Rank = names == NormalizedLifeNames ? 2 : 3, Used = 100 - value.Value,
+                        Vi = "giá trị chuẩn hóa của thuộc tính " + Label(row) + " = " + value + (names == DefaultLifeNames ? " (tên mặc định, độ tin cậy thấp)" : ""),
+                        En = "normalized value of attribute " + Label(row) + " = " + value });
+                }
+            }
+            // Kioxia / Toshiba drivedb entry: 173 Average_Erase_Count with normalized VALUE in 101..200 (VALUE - 100 = remaining %)
+            if (avgRow != null && Text(avgRow, "id") == "173" && Regex.IsMatch(snap.Model ?? Text(report, "model_name") ?? "", "(?i)(KIOXIA|TOSHIBA)")) {
+                var v173 = Int(avgRow, "value");
+                if (v173.HasValue && v173.Value >= 101 && v173.Value <= 200)
+                    list.Add(new WearCandidate { Rank = 2, Used = 200 - v173.Value, Vi = "thuộc tính 173 (Kioxia/Toshiba) = " + (v173.Value - 100) + "% còn lại", En = "attribute 173 (Kioxia/Toshiba) = " + (v173.Value - 100) + "% remaining" });
+            }
+        } else if (profile != null) {
+            if (profile.RawRemainingId.HasValue) {
+                var row = AttrById(report, profile.RawRemainingId.Value); var raw = RawLead(row);
+                if (raw.HasValue && raw.Value <= 100)
+                    list.Add(new WearCandidate { Rank = 2, Used = 100 - raw.Value, Vi = "thuộc tính " + profile.RawRemainingId + " (" + profile.Name + ") = " + raw + "% còn lại", En = "attribute " + profile.RawRemainingId + " (" + profile.Name + ") = " + raw + "% remaining" });
+            }
+            if (profile.RawUsedId.HasValue) {
+                var row = AttrById(report, profile.RawUsedId.Value); var raw = RawLead(row);
+                if (raw.HasValue && raw.Value <= 255)
+                    list.Add(new WearCandidate { Rank = 2, Used = raw.Value, Vi = "thuộc tính " + profile.RawUsedId + " (" + profile.Name + ") = " + raw + "% đã dùng", En = "attribute " + profile.RawUsedId + " (" + profile.Name + ") = " + raw + "% used" });
+            }
+            if (profile.NormRemainingId.HasValue) {
+                var row = AttrById(report, profile.NormRemainingId.Value);
+                var val = row == null ? null : Int(row, "value"); var raw = RawLead(row);
+                if (profile.NormOffset100 && val.HasValue && val.Value >= 101 && val.Value <= 200) {
+                    list.Add(new WearCandidate { Rank = 2, Used = 200 - val.Value, Vi = "thuộc tính " + profile.NormRemainingId + " (" + profile.Name + ") = " + (val.Value - 100) + "% còn lại", En = "attribute " + profile.NormRemainingId + " (" + profile.Name + ") = " + (val.Value - 100) + "% remaining" });
+                } else if (profile.AllowRawWhenNorm100 && val.HasValue && val.Value == 100 && raw.HasValue && raw.Value >= 1 && raw.Value <= 99) {
+                    list.Add(new WearCandidate { Rank = 2, Used = 100 - raw.Value, Vi = "thuộc tính " + profile.NormRemainingId + " (" + profile.Name + ", giá trị thô) = " + raw + "% còn lại", En = "attribute " + profile.NormRemainingId + " (" + profile.Name + " raw) = " + raw + "% remaining" });
+                } else if (val.HasValue && val.Value >= 1 && val.Value <= 100) {
+                    list.Add(new WearCandidate { Rank = 2, Used = 100 - val.Value, Vi = "thuộc tính " + profile.NormRemainingId + " (" + profile.Name + ") = " + val + "% còn lại", En = "attribute " + profile.NormRemainingId + " (" + profile.Name + ") = " + val + "% remaining" });
+                }
+            }
         }
         if (list.Count == 0) return;
         var ceiling = WearCeiling(snap);
         var usable = list.Where(c => !ceiling.HasValue || c.Used <= ceiling.Value + 5).OrderBy(c => c.Rank).ToList();
         Action<string, string> note = (textVi, textEn) => snap.Assessment.Notes.Add(new Reason { Vi = textVi, En = textEn });
         bool standardMissing = !snap.Used.HasValue || snap.WearIssue != null;
+        if (!standardMissing && usable.Count > 0) {
+            var top = usable[0];
+            bool inverted = snap.IsAta && snap.Used.Value <= 100 && top.Rank <= 2
+                && BigInteger.Abs(snap.Used.Value - (100 - top.Used)) <= 2
+                && BigInteger.Abs(snap.Used.Value - top.Used) >= 20
+                && (top.Rank == 1 || (snap.AvgErase.HasValue && snap.AvgErase.Value * 100 / 1000 + 25 < snap.Used.Value));
+            if (inverted) {
+                snap.WearInverted = true;
+                snap.WearIssue = "Ô “Percentage Used” (ATA Device Statistics 7:8) firmware báo " + snap.Used + "% thực chất là phần trăm ĐỘ BỀN CÒN LẠI (bị ghi ngược so với chuẩn ACS-4 quy định % đã dùng), khớp với " + top.Vi + ".";
+                snap.WearIssueEn = "ATA Device Statistics 7:8 reports " + snap.Used + "% (inverted: remaining % instead of used %), matching " + top.En + ".";
+                snap.Assessment.Reasons.RemoveAll(r => r.En.StartsWith("Rated endurance exhausted") || r.En.StartsWith("Estimated remaining endurance"));
+                snap.Assessment.Level = snap.Assessment.Reasons.Count == 0 ? 0 : snap.Assessment.Reasons.Max(r => r.Level);
+                note(snap.WearIssue, snap.WearIssueEn);
+                standardMissing = true;
+            }
+        }
         if (!standardMissing) {
             var check = usable.FirstOrDefault(c => c.Rank == 1);
             if (check != null && BigInteger.Abs(check.Used - snap.Used.Value) > 25)
@@ -919,6 +1276,8 @@ static partial class SsdCheck {
             return;
         }
         var best = usable[0];
+        if (!snap.WearInverted && snap.IsAta && snap.Used.HasValue && snap.Used.Value <= 100 && BigInteger.Abs(snap.Used.Value - (100 - best.Used)) <= 2 && BigInteger.Abs(snap.Used.Value - best.Used) >= 20)
+            snap.WearInverted = true;
         snap.VendorUsed = best.Used; snap.VendorWearVi = best.Vi; snap.VendorWearEn = best.En; snap.VendorWearRank = best.Rank;
         var disproof = snap.WearIssue == null ? null : snap.Assessment.Notes.FirstOrDefault(n => n.Vi == snap.WearIssue);
         if (disproof != null) {
@@ -961,12 +1320,12 @@ static partial class SsdCheck {
             return;
         }
         if (snap.IsAta) {
-            Add(snap, "Reallocated sectors", "Sector đã tái phân bổ", Attribute(report, "Reallocated_Sector_Ct"), 0);
-            Add(snap, "Pending sectors", "Sector chờ tái phân bổ", Attribute(report, "Current_Pending_Sector") ?? Stat(report, 3, 56), 0);
-            Add(snap, "Offline uncorrectable", "Lỗi không sửa được (quét)", Attribute(report, "Offline_Uncorrectable"), 0);
-            Add(snap, "Reported uncorrectable", "Lỗi không sửa được (báo máy)", Stat(report, 4, 8) ?? Attribute(report, "Reported_Uncorrect"), 0);
-            Add(snap, "Interface CRC errors", "Lỗi CRC giao tiếp", Stat(report, 6, 24) ?? Attribute(report, "UDMA_CRC_Error_Count"), -1, null, "Tăng do cáp/đầu nối/box, không phải lỗi bộ nhớ");
-            Add(snap, "Unexpected power loss", "Mất nguồn đột ngột", Attribute(report, "Unexpect_Power_Loss_Ct", "Unsafe_Shutdown_Count"));
+            Add(snap, "Reallocated sectors", "Sector đã tái phân bổ", Attribute(report, "Reallocated_Sector_Ct", "Reallocated_Block_Count", "Realloc_Flash_Blocks_Ct", "Reallocated_NAND_Blocks"), 0);
+            Add(snap, "Pending sectors", "Sector chờ tái phân bổ", Attribute(report, "Current_Pending_Sector", "Pending_Sector_Count", "Current_Pending_ECC_Count") ?? Stat(report, 3, 56), 0);
+            Add(snap, "Offline uncorrectable", "Lỗi không sửa được (quét)", Attribute(report, "Offline_Uncorrectable", "Uncor_Read_Error_Ct", "Offline_Scan_Uncorrect_Ct"), 0);
+            Add(snap, "Reported uncorrectable", "Lỗi không sửa được (báo máy)", Stat(report, 4, 8) ?? Attribute(report, "Reported_Uncorrect", "Uncorrectable_Error_Cnt", "Uncorrectable_ECC_Ct"), 0);
+            Add(snap, "Interface CRC errors", "Lỗi CRC giao tiếp", Stat(report, 6, 24) ?? Attribute(report, "UDMA_CRC_Error_Count", "CRC_Error_Count", "SATA_CRC_Error_Count", "SATA_FIS_CRC_Errors", "SATA_CRC_Error"), -1, null, "Tăng do cáp/đầu nối/box, không phải lỗi bộ nhớ");
+            Add(snap, "Unexpected power loss", "Mất nguồn đột ngột", Attribute(report, "Unexpect_Power_Loss_Ct", "Unexpected_Power_Loss", "Unexpected_Power_Loss_Ct", "Unsafe_Shutdown_Count", "Power-Off_Retract_Count"));
             Add(snap, "ATA error log entries", "Mục nhật ký lỗi ATA", Count(At(report, "ata_smart_error_log", "extended"), "count") ?? Count(At(report, "ata_smart_error_log", "summary"), "count"), -1, null, "Lỗi cũ có thể do mất nguồn hay cáp");
             var test = Items(At(report, "ata_smart_self_test_log", "extended", "table")).Concat(Items(At(report, "ata_smart_self_test_log", "standard", "table"))).FirstOrDefault();
             if (test != null) {
@@ -1036,9 +1395,10 @@ static partial class SsdCheck {
         } else {
             writer.WriteLine("SMART {0}{1}; endurance used: {2}; estimated remaining: {3}; smartctl status 0x{4:X2}",
                 s.Health == "true" ? "PASS" : s.Health == "false" ? "FAIL" : "unknown", s.AttributeOnly ? " (attribute check only)" : "",
-                s.Used.HasValue ? s.Used + (Is(s.Used, 255) ? "+%" : "%") + (s.WearIssue != null ? " (firmware value, NOT real wear - see note)" : "") : Unknown,
+                s.Used.HasValue ? s.Used + (Is(s.Used, 255) ? "+%" : "%") + (s.WearInverted ? " (inverted firmware value: remaining %, see note)" : s.WearIssue != null ? " (firmware value, NOT real wear - see note)" : "") : Unknown,
                 s.Used.HasValue && s.WearIssue == null ? BigInteger.Max(0, 100 - s.Used.Value) + "%" : s.VendorUsed.HasValue ? BigInteger.Max(0, 100 - s.VendorUsed.Value) + "% (vendor attribute)" : Unknown, s.Status);
             if (s.VendorUsed.HasValue) writer.WriteLine("Vendor wear estimate: {0}% used, from {1}", s.VendorUsed, s.VendorWearEn);
+            if (s.DetectedProfile != null && s.Family == null) writer.WriteLine("Controller profile: {0} (not in smartctl database)", s.DetectedProfile);
             if ((s.Status & 4) != 0) writer.WriteLine("Partial report: at least one SMART command failed or returned invalid data. See --full.");
             writer.WriteLine("Device type: {0}; interface: {1}; serial: {2}", s.Kind ?? Unknown, s.Interface ?? Unknown, s.Serial ?? Unknown);
             writer.WriteLine("Power cycles: {0} (device counter, not OS boots)", Show(s.Cycles));

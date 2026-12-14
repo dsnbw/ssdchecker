@@ -214,4 +214,123 @@ if ($null -ne $v.VendorUsed -or $v.Assessment.Notes.Count -ne 1) { throw 'Standa
 $v = VendorSnap '169,Remaining_Lifetime_Perc,100,5' -written '50000000000000'   # vendor says 95% used: warning raised
 if ($v.Assessment.Level -ne 2) { throw 'Vendor low-endurance warning missing' }
 
+# --- Multi-vendor SSD & LiteOn CV8 regression tests ---
+
+# 1. 16 MiB unit support (LiteOn CV8 HP OEM, SanDisk HP OEM, WD SA530)
+Expect (Call 'NamedUnit' @('Host_Writes_16MiB', $s512)) '16777216' 'NamedUnit 16MiB'
+Expect (Call 'NamedUnit' @('Lifetime_Wts_Frm_Hst_GB', $s512)) '1000000000' 'NamedUnit Seagate Wts_Frm_Hst_GB'
+Expect (Call 'Unit' @([Numerics.BigInteger]16777216)) '16 MiB' 'Unit 16 MiB'
+
+# 2. Expanded Assess() error attribute names (Intel/Micron/Seagate drivedb names)
+Level ($pass + '<ata_smart_attributes><table><item><id>197</id><name>Pending_Sector_Count</name><raw><string>2</string></raw></item></table></ata_smart_attributes>') 0 2 2 1 | Out-Null
+Level ($pass + '<ata_smart_attributes><table><item><id>187</id><name>Uncorrectable_Error_Cnt</name><raw><string>1</string></raw></item></table></ata_smart_attributes>') 0 2 2 1 | Out-Null
+Level ($pass + '<ata_smart_attributes><table><item><id>5</id><name>Reallocated_Block_Count</name><raw><string>3</string></raw></item></table></ata_smart_attributes>') 0 2 2 1 | Out-Null
+
+# 3. LiteOn CV8-CE256-HP: inverted Device Statistics 7:8 (reports 84% remaining instead of 16% used) + paired 173/201 erase cycles
+$liteonRows = '1,Raw_Read_Error_Rate,100,0;5,Reallocated_Sector_Ct,100,0;9,Power_On_Hours,100,3007;12,Power_Cycle_Count,100,176;173,Average_Erase_Count,84,325;201,Percent_Lifetime_Remain,84,1675;241,Host_Writes_16MiB,100,997805;242,Host_Reads_16MiB,100,490201'
+$v = VendorSnap $liteonRows -used 84 -family 'LiteOn/SSSTC CV8 HP OEM SATA SSD [SSDCheck verified]' -written '16740390461440'
+if ($v.VendorUsed -ne 16 -or $v.AvgErase -ne 325 -or $v.RatedErase -ne 2000 -or -not $v.WearInverted) {
+    throw "LiteOn inverted 7:8 not detected: VendorUsed=$($v.VendorUsed) Avg=$($v.AvgErase) Rated=$($v.RatedErase) Inverted=$($v.WearInverted)"
+}
+
+# 4. Brand-new drive with inverted 7:8 = 100 (remaining 100%): must void false low-endurance warning and report 0% used
+$liteonNew = '1,Raw_Read_Error_Rate,100,0;5,Reallocated_Sector_Ct,100,0;9,Power_On_Hours,100,10;12,Power_Cycle_Count,100,5;173,Average_Erase_Count,100,1;201,Percent_Lifetime_Remain,100,1999;241,Host_Writes_16MiB,100,1000;242,Host_Reads_16MiB,100,500'
+$sNew = [Activator]::CreateInstance($asm.GetType('SsdCheck+Snapshot')); $sNew.IsAta = $true
+$sNew.Assessment = [Activator]::CreateInstance($asm.GetType('SsdCheck+Assessment'))
+$rWarn = [Activator]::CreateInstance($asm.GetType('SsdCheck+Reason')); $rWarn.Level = 2; $rWarn.En = 'Rated endurance exhausted (100%).'; $sNew.Assessment.Reasons.Add($rWarn); $sNew.Assessment.Level = 2
+$aNew = [Activator]::CreateInstance($asm.GetType('SsdCheck+Amount')); $aNew.Low = [Numerics.BigInteger]16777216000; $aNew.High = $aNew.Low; $sNew.Written = $aNew
+$sNew.GetType().GetField('Capacity').SetValue($sNew, [Numerics.BigInteger]::Parse('256060514304'))
+$sNew.GetType().GetField('Used').SetValue($sNew, [Numerics.BigInteger]100)
+$itemsNew = ($liteonNew -split ';' | ForEach-Object { $c = $_ -split ','; "<item><id>$($c[0])</id><name>$($c[1])</name><value>$($c[2])</value><raw><string>$($c[3])</string></raw></item>" }) -join ''
+Call 'VendorWear' @($sNew, [System.Xml.Linq.XElement]::Parse("<root><model_family>LiteOn/SSSTC CV8 HP OEM SATA SSD [SSDCheck verified]</model_family><ata_smart_attributes><table>$itemsNew</table></ata_smart_attributes></root>")) | Out-Null
+if ($sNew.VendorUsed -ne 0 -or -not $sNew.WearInverted -or $sNew.Assessment.Level -ne 0) {
+    throw "Brand-new inverted 7:8=100 failed: VendorUsed=$($sNew.VendorUsed) Inverted=$($sNew.WearInverted) Level=$($sNew.Assessment.Level)"
+}
+
+# 5. Unlisted LiteOn/HP OEM drive (model_family = null): paired 173+201 invariant still detected
+$liteonUnlisted = '1,Raw_Read_Error_Rate,100,0;5,Reallocated_Sector_Ct,100,0;9,Power_On_Hours,100,3007;12,Power_Cycle_Count,100,176;173,Unknown_Attribute,84,325;201,Soft_Read_Error_Rate,84,1675;241,Total_LBAs_Written,100,997805;242,Total_LBAs_Read,100,490201'
+$v = VendorSnap $liteonUnlisted -used 84 -family $null -written '16740390461440'
+if ($v.VendorUsed -ne 16 -or $v.AvgErase -ne 325 -or $v.RatedErase -ne 2000 -or -not $v.WearInverted) {
+    throw "Unlisted LiteOn paired 173/201 not detected: VendorUsed=$($v.VendorUsed) Avg=$($v.AvgErase) Rated=$($v.RatedErase)"
+}
+
+# 6. Unlisted Silicon Motion SSD (Colorful SL500 / KingSpec / Netac, model_family = null): controller fingerprint
+$smiRows = '1,Raw_Read_Error_Rate,100,0;5,Reallocated_Sector_Ct,100,0;9,Power_On_Hours,100,7247;12,Power_Cycle_Count,100,2512;160,Unknown_Attribute,100,0;161,Unknown_Attribute,100,93;163,Unknown_Attribute,100,39;164,Unknown_Attribute,100,199903;165,Unknown_Attribute,100,549;166,Unknown_Attribute,100,10;167,Unknown_Attribute,100,139;168,Unknown_Attribute,100,5050;169,Unknown_Attribute,100,98;241,Total_LBAs_Written,100,391969;242,Total_LBAs_Read,100,382093;245,Unknown_Attribute,100,659447'
+$v = VendorSnap $smiRows -family $null -written '13152297156608'
+if ($v.VendorUsed -ne 2 -or $v.AvgErase -ne 139 -or $v.MaxErase -ne 549 -or $v.MinErase -ne 10 -or $v.RatedErase -ne 5050) {
+    throw "Unlisted SMI controller wear failed: Used=$($v.VendorUsed) Avg=$($v.AvgErase) Rated=$($v.RatedErase)"
+}
+
+# 7. Unlisted Phison S11 SSD (Kingston A400 style: 231 VALUE=100, RAW=88, model_family = null)
+$phisonRows = '1,Raw_Read_Error_Rate,100,0;9,Power_On_Hours,100,1500;12,Power_Cycle_Count,100,400;168,Unknown_Attribute,100,0;170,Unknown_Attribute,100,5;173,Unknown_Attribute,100,120;192,Power-Off_Retract_Count,100,12;194,Temperature_Celsius,35,35;218,Unknown_Attribute,100,0;231,Temperature_Celsius,100,88;241,Total_LBAs_Written,100,15000'
+$v = VendorSnap $phisonRows -family $null -written '16106127360000'
+if ($v.VendorUsed -ne 12) { throw "Unlisted Phison S11 wear failed: Used=$($v.VendorUsed)" }
+
+# 8. Unlisted Maxio SSD (206/207/208 min/max/avg + 231, model_family = null)
+$maxioRows = '5,Reallocated_Sector_Ct,100,0;9,Power_On_Hours,100,1200;12,Power_Cycle_Count,100,300;167,Unknown_Attribute,100,0;168,Unknown_Attribute,100,0;169,Unknown_Attribute,100,2;206,Unknown_Attribute,100,5;207,Unknown_Attribute,100,80;208,Unknown_Attribute,100,40;231,Unknown_Attribute,95,95;241,Total_LBAs_Written,100,5000'
+$v = VendorSnap $maxioRows -family $null -written '5000000000000'
+if ($v.VendorUsed -ne 5 -or $v.AvgErase -ne 40 -or $v.MinErase -ne 5 -or $v.MaxErase -ne 80) {
+    throw "Unlisted Maxio wear failed: Used=$($v.VendorUsed) Avg=$($v.AvgErase)"
+}
+
+# 9. Unlisted Kioxia/Toshiba SSD with 173 VALUE in 101..200 range (185 => 85% remaining => 15% used)
+$kioxiaRows = '9,Power_On_Hours,100,2000;12,Power_Cycle_Count,100,300;167,Unknown_Attribute,100,0;168,Unknown_Attribute,100,0;169,Unknown_Attribute,100,0;173,Unknown_Attribute,185,300;194,Temperature_Celsius,38,38;241,Total_LBAs_Written,100,300000'
+$sKioxia = [Activator]::CreateInstance($asm.GetType('SsdCheck+Snapshot')); $sKioxia.IsAta = $true; $sKioxia.Model = 'KIOXIA-EXCERIA SATA SSD'
+$sKioxia.Assessment = [Activator]::CreateInstance($asm.GetType('SsdCheck+Assessment'))
+$aK = [Activator]::CreateInstance($asm.GetType('SsdCheck+Amount')); $aK.Low = [Numerics.BigInteger]::Parse('10066329600000'); $aK.High = $aK.Low; $sKioxia.Written = $aK
+$sKioxia.GetType().GetField('Capacity').SetValue($sKioxia, [Numerics.BigInteger]::Parse('480103981056'))
+$itemsK = ($kioxiaRows -split ';' | ForEach-Object { $c = $_ -split ','; "<item><id>$($c[0])</id><name>$($c[1])</name><value>$($c[2])</value><raw><string>$($c[3])</string></raw></item>" }) -join ''
+Call 'VendorWear' @($sKioxia, [System.Xml.Linq.XElement]::Parse("<root><model_name>KIOXIA-EXCERIA SATA SSD</model_name><ata_smart_attributes><table>$itemsK</table></ata_smart_attributes></root>")) | Out-Null
+if ($sKioxia.VendorUsed -ne 15) { throw "Kioxia 101..200 wear failed: Used=$($sKioxia.VendorUsed)" }
+
+# 10. Unlisted Micron/Crucial SSD (173 + 202 where VALUE + RAW = 100, model_family = null)
+$micronRows = '1,Raw_Read_Error_Rate,100,0;5,Reallocated_Sector_Ct,100,0;9,Power_On_Hours,100,5000;12,Power_Cycle_Count,100,500;171,Unknown_Attribute,100,0;172,Unknown_Attribute,100,0;173,Unknown_Attribute,92,120;174,Unknown_Attribute,100,10;202,Unknown_Attribute,92,8;246,Unknown_Attribute,100,20000000000'
+$v = VendorSnap $micronRows -family $null -written '10240000000000'
+if ($v.VendorUsed -ne 8 -or $v.AvgErase -ne 120) { throw "Unlisted Micron/Crucial wear failed: Used=$($v.VendorUsed) Avg=$($v.AvgErase)" }
+
+# 11. Corrupted ATA Device Statistics 1:24/1:40 (LiteOn CV8 reports 997784 sectors = 0.51 GB while C:\ holds 160 GB)
+$sBadStat = [Activator]::CreateInstance($asm.GetType('SsdCheck+Snapshot')); $sBadStat.IsAta = $true; $sBadStat.Model = 'LITEON CV8-CE256-HP'
+$sBadStat.Assessment = [Activator]::CreateInstance($asm.GetType('SsdCheck+Assessment'))
+$sBadStat.GetType().GetField('Hours').SetValue($sBadStat, [Numerics.BigInteger]3007)
+$sBadStat.GetType().GetField('Capacity').SetValue($sBadStat, [Numerics.BigInteger]::Parse('256060514304'))
+$sBadStat.Written = Call 'Traffic' @([Nullable[Numerics.BigInteger]][Numerics.BigInteger]997784, [Nullable[Numerics.BigInteger]][Numerics.BigInteger]512, $false)
+$sBadStat.Read = Call 'Traffic' @([Nullable[Numerics.BigInteger]][Numerics.BigInteger]489993, [Nullable[Numerics.BigInteger]][Numerics.BigInteger]512, $false)
+$volC = [Activator]::CreateInstance($asm.GetType('SsdCheck+VolumeRow'))
+$volC.Path = 'C:\'; $volC.Total = [Numerics.BigInteger]::Parse('194268622848'); $volC.Free = [Numerics.BigInteger]::Parse('34069475328')
+$sBadStat.Volumes.Add($volC)
+$itemsL = ($liteonRows -split ';' | ForEach-Object { $c = $_ -split ','; "<item><id>$($c[0])</id><name>$($c[1])</name><value>$($c[2])</value><raw><string>$($c[3])</string></raw></item>" }) -join ''
+$xmlL = [System.Xml.Linq.XElement]::Parse("<root><model_family>LiteOn/SSSTC CV8 HP OEM SATA SSD [SSDCheck verified]</model_family><ata_smart_attributes><table>$itemsL</table></ata_smart_attributes></root>")
+Call 'ValidateTraffic' @($sBadStat, $xmlL, [Numerics.BigInteger]512) | Out-Null
+if ($null -eq $sBadStat.Written -or $sBadStat.Written.Low -ne ([Numerics.BigInteger]997805 * 16777216) -or $sBadStat.Written.Unverified) {
+    throw "Corrupted Device Statistics 1:24 not replaced by verified 16 MiB: Written=$($sBadStat.Written)"
+}
+if ($null -eq $sBadStat.Read -or $sBadStat.Read.Low -ne ([Numerics.BigInteger]490201 * 16777216)) {
+    throw "Corrupted Device Statistics 1:40 not replaced by verified 16 MiB: Read=$($sBadStat.Read)"
+}
+
+# 12. History delta plausibility: impossible jump (0.51 GB -> 16.74 TB in 0 hours) must reset baseline
+$maxSata = [Numerics.BigInteger]600000000
+if (Call 'HistoryDeltaPlausible' @([Numerics.BigInteger]::Parse('16739879596032'), [Numerics.BigInteger]0, [double]300.0, $maxSata)) {
+    throw 'Impossible 16.7 TB jump in 0 hours accepted by history'
+}
+if (-not (Call 'HistoryDeltaPlausible' @([Numerics.BigInteger]::Parse('5000000000'), [Numerics.BigInteger]1, [double]3600.0, $maxSata))) {
+    throw 'Plausible 5 GB write in 1 hour rejected by history'
+}
+
+# 13. Full end-to-end pipeline (ValidateTraffic -> Usage -> VendorWear) on Admin-mode LITEON CV8-CE256-HP
+$sFull = [Activator]::CreateInstance($asm.GetType('SsdCheck+Snapshot')); $sFull.IsAta = $true; $sFull.Model = 'LITEON CV8-CE256-HP'
+$sFull.Assessment = [Activator]::CreateInstance($asm.GetType('SsdCheck+Assessment'))
+$sFull.GetType().GetField('Hours').SetValue($sFull, [Numerics.BigInteger]3008)
+$sFull.GetType().GetField('Capacity').SetValue($sFull, [Numerics.BigInteger]::Parse('256060514304'))
+$sFull.GetType().GetField('Used').SetValue($sFull, [Numerics.BigInteger]84)
+$sFull.Written = Call 'Traffic' @([Nullable[Numerics.BigInteger]][Numerics.BigInteger]997854, [Nullable[Numerics.BigInteger]][Numerics.BigInteger]512, $false)
+$sFull.Read = Call 'Traffic' @([Nullable[Numerics.BigInteger]][Numerics.BigInteger]490208, [Nullable[Numerics.BigInteger]][Numerics.BigInteger]512, $false)
+$sFull.Volumes.Add($volC)
+Call 'ValidateTraffic' @($sFull, $xmlL, [Numerics.BigInteger]512) | Out-Null
+Call 'Usage' @($sFull) | Out-Null
+Call 'VendorWear' @($sFull, $xmlL) | Out-Null
+if ($sFull.VendorUsed -ne 16 -or -not $sFull.WearInverted -or $sFull.Assessment.Level -ne 0 -or $null -eq $sFull.WritePerDay -or $sFull.WritePerDay -lt [Numerics.BigInteger]100000000000) {
+    throw "End-to-end LiteOn Admin pipeline failed: VendorUsed=$($sFull.VendorUsed) Inverted=$($sFull.WearInverted) Level=$($sFull.Assessment.Level) WritePerDay=$($sFull.WritePerDay)"
+}
+
 'check-units: all tests passed'
